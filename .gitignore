@@ -1,0 +1,10 @@
+.env
+.venv/
+node_modules/
+dist/
+build/
+__pycache__/
+*.pyc
+*.log
+zalo_profiles/
+license.json

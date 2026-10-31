@@ -1,0 +1,113 @@
+import hashlib
+import re
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import bcrypt
+import jwt
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
+
+from . import config
+from .database import get_db
+from .models import Admin
+
+_bearer = HTTPBearer(auto_error=False)
+
+PASSWORD_RULE = "Mật khẩu phải dài 8–72 ký tự, gồm cả chữ và số"
+
+
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode()
+
+
+def verify_password(password: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(password.encode("utf-8"), hashed.encode())
+    except ValueError:
+        return False
+
+
+def password_problem(password: str, username: str | None = None) -> str | None:
+    """Chinh sach mat khau moi; tra ve thong bao loi hoac None neu hop le."""
+    # bcrypt chi dung 72 byte dau -> chan mat khau dai hon de khong bi cat ngam
+    if len(password) < 8 or len(password.encode("utf-8")) > 72:
+        return PASSWORD_RULE
+    if not re.search(r"[^\W\d_]", password) or not re.search(r"\d", password):
+        return PASSWORD_RULE
+    if password.strip() != password:
+        return "Mật khẩu không được bắt đầu hoặc kết thúc bằng khoảng trắng"
+    if username and username.lower() in password.lower():
+        return "Mật khẩu không được chứa tên đăng nhập"
+    return None
+
+
+def check_new_password(password: str, username: str | None = None) -> None:
+    problem = password_problem(password, username)
+    if problem:
+        raise HTTPException(400, problem)
+
+
+def set_password(admin: Admin, password: str) -> None:
+    """Chi luu bcrypt hash; tang token_version -> moi JWT cu cua admin nay het hieu luc."""
+    admin.password_hash = hash_password(password)
+    admin.token_version = (admin.token_version or 0) + 1
+    admin.password_changed_at = datetime.now(timezone.utc)
+
+
+def create_token(admin: Admin) -> str:
+    payload = {
+        "sub": str(admin.id),
+        "ver": admin.token_version or 0,
+        "exp": datetime.now(timezone.utc) + timedelta(minutes=config.JWT_EXPIRE_MINUTES),
+        "jti": secrets.token_hex(8),
+    }
+    return jwt.encode(payload, config.JWT_SECRET, algorithm="HS256")
+
+
+def new_reset_token() -> tuple[str, str]:
+    """(token gui qua email, SHA-256 hex luu vao DB). Token 256 bit ngau nhien."""
+    token = secrets.token_urlsafe(32)
+    return token, hash_reset_token(token)
+
+
+def hash_reset_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def generate_license_key() -> str:
+    """Key 16 ky tu lay tu UUID4, dinh dang XXXX-XXXX-XXXX-XXXX."""
+    raw = uuid.uuid4().hex.upper()[:16]
+    return "-".join(raw[i:i + 4] for i in range(0, 16, 4))
+
+
+def normalize_key(key: str) -> str:
+    raw = "".join(ch for ch in key.upper() if ch.isalnum())
+    return "-".join(raw[i:i + 4] for i in range(0, len(raw), 4))
+
+
+def get_current_admin(
+    creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    db: Session = Depends(get_db),
+) -> Admin:
+    unauthorized = HTTPException(status.HTTP_401_UNAUTHORIZED, "Phiên đăng nhập không hợp lệ hoặc đã hết hạn")
+    if creds is None:
+        raise unauthorized
+    try:
+        payload = jwt.decode(creds.credentials, config.JWT_SECRET, algorithms=["HS256"])
+        admin_id = int(payload.get("sub", 0))
+    except (jwt.PyJWTError, ValueError):
+        raise unauthorized
+    admin = db.get(Admin, admin_id)
+    # Token phat hanh truoc lan doi/dat lai mat khau gan nhat -> bi tu choi
+    if admin is None or not admin.is_active or payload.get("ver") != (admin.token_version or 0):
+        raise unauthorized
+    return admin
+
+
+def require_superadmin(admin: Admin = Depends(get_current_admin)) -> Admin:
+    if not admin.is_superadmin:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Chỉ Super Admin mới có quyền này")
+    return admin

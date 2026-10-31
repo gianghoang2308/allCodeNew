@@ -1,0 +1,98 @@
+import { useEffect, useState } from 'react'
+import { api, getToken, setToken, setUnauthorizedHandler } from './api.js'
+import Login from './pages/Login.jsx'
+import Licenses from './pages/Licenses.jsx'
+import Customers from './pages/Customers.jsx'
+import Logs from './pages/Logs.jsx'
+import Admins from './pages/Admins.jsx'
+import ChangePassword from './pages/ChangePassword.jsx'
+import ForgotPassword from './pages/ForgotPassword.jsx'
+import ResetPassword from './pages/ResetPassword.jsx'
+
+// Link trong email: <FRONTEND_URL>/#reset-password=<token>. Doc 1 lan roi xoa khoi thanh dia chi/lich su.
+function takeResetToken() {
+  const m = window.location.hash.match(/^#reset-password=([A-Za-z0-9_-]+)$/)
+  if (m) window.history.replaceState(null, '', window.location.pathname + window.location.search)
+  return m ? m[1] : null
+}
+
+// Doc 1 lan luc tai trang (StrictMode goi initializer cua useState 2 lan)
+const INITIAL_RESET_TOKEN = takeResetToken()
+
+export default function App() {
+  const [me, setMe] = useState(null)
+  const [loading, setLoading] = useState(!!getToken())
+  const [tab, setTab] = useState('licenses')
+  const [userFilter, setUserFilter] = useState(null) // xem key cua 1 khach (tu trang Khach hang)
+  const [resetToken, setResetToken] = useState(INITIAL_RESET_TOKEN)
+  const [authView, setAuthView] = useState('login') // login | forgot
+  const [notice, setNotice] = useState('')
+
+  const logout = () => {
+    setToken(null)
+    setMe(null)
+    setTab('licenses')
+  }
+
+  useEffect(() => {
+    // Mo link dat lai mat khau khi trang admin dang mo san (chi doi #hash, khong tai lai trang)
+    const onHash = () => { const t = takeResetToken(); if (t) setResetToken(t) }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  useEffect(() => {
+    setUnauthorizedHandler(logout)
+    if (!getToken()) return
+    api.get('/api/auth/me').then(setMe).catch(logout).finally(() => setLoading(false))
+  }, [])
+
+  if (resetToken) {
+    return (
+      <ResetPassword token={resetToken}
+        onDone={(message) => { setResetToken(null); setNotice(message); setAuthView('login'); logout() }}
+        onRequestNew={() => { setResetToken(null); setAuthView('forgot') }} />
+    )
+  }
+  if (loading) return <div className="center muted">Đang tải...</div>
+  if (!me) {
+    if (authView === 'forgot') return <ForgotPassword onBack={() => setAuthView('login')} />
+    return (
+      <Login notice={notice} onForgot={() => { setNotice(''); setAuthView('forgot') }}
+        onLogin={(token, admin) => { setToken(token); setMe(admin); setNotice('') }} />
+    )
+  }
+
+  const tabs = [
+    ['licenses', 'Quản lý Key'],
+    ['customers', 'Khách hàng'],
+    ['logs', 'Lịch sử'],
+    ...(me.is_superadmin ? [['admins', 'Quản lý Admin']] : []),
+    ['password', 'Đổi mật khẩu'],
+  ]
+
+  return (
+    <div className="layout">
+      <aside className="sidebar">
+        <div className="brand">🔑 License Admin</div>
+        <nav>
+          {tabs.map(([id, label]) => (
+            <button key={id} className={tab === id ? 'nav active' : 'nav'} onClick={() => setTab(id)}>{label}</button>
+          ))}
+        </nav>
+        <div className="me">
+          <div><b>{me.username}</b></div>
+          <div className="muted small">{me.is_superadmin ? 'Super Admin' : 'Admin'}</div>
+          <button className="btn ghost full" onClick={logout}>Đăng xuất</button>
+        </div>
+      </aside>
+      <main className="content">
+        {tab === 'licenses' && <Licenses me={me} userFilter={userFilter} clearUserFilter={() => setUserFilter(null)} />}
+        {tab === 'customers' && <Customers onShowKeys={(u) => { setUserFilter(u); setTab('licenses') }} />}
+        {tab === 'logs' && <Logs />}
+        {tab === 'admins' && me.is_superadmin && <Admins me={me} />}
+        {tab === 'password' && <ChangePassword me={me} onUpdated={setMe} />}
+      </main>
+    </div>
+  )
+}
