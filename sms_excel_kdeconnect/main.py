@@ -5,6 +5,7 @@ import subprocess
 import shutil
 import re
 import os
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -19,10 +20,12 @@ from PySide6.QtWidgets import (
     QCheckBox, QSpinBox, QGroupBox, QHeaderView, QProgressBar, QComboBox
 )
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QIcon
 
 from license_gate import LICENSE, change_key, ensure_license
 from license_client import days_left
 
+ICON_PATH = Path(__file__).with_name("icon.ico")
 APP_DIR = Path.home() / "SMSExcelKDEConnect"
 APP_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = APP_DIR / "history.sqlite3"
@@ -31,7 +34,8 @@ DB_PATH = APP_DIR / "history.sqlite3"
 # ALIAS CỘT EXCEL
 # ==========================================
 PHONE_ALIASES   = {"sđt", "sdt", "số điện thoại", "so dien thoai", "phone", "phone number"}
-NAME_ALIASES    = {"họ tên khách hàng", "ho ten khach hang", "họ tên", "ho ten", "tên người nhận", "ten nguoi nhan", "name"}
+NAME_ALIASES    = {"họ tên khách hàng", "ho ten khach hang", "họ tên", "ho ten",
+                   "họ và tên", "ho va ten", "tên người nhận", "ten nguoi nhan", "name"}
 CASE_ALIASES    = {"mã hợp đồng", "ma hop dong", "mã hồ sơ", "ma ho so", "case id"}
 DUE_ALIASES     = {"hạn thanh toán", "han thanh toan", "hạn tt", "due date"}
 AMOUNT_ALIASES  = {"số tiền", "so tien", "amount"}
@@ -138,7 +142,28 @@ def validate_row(phone, name, case, message, due="", amount=""):
 # ==========================================
 # KDE CONNECT SERVICE
 # ==========================================
+KDE_DOWNLOAD_URL = "https://kdeconnect.kde.org/download.html"
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0   # CREATE_NO_WINDOW: khong nhay cua so console
+
+
+def app_dir() -> Path:
+    """Thu muc chua tool (ban dong goi PyInstaller: thu muc chua file .exe)."""
+    return Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
+
+
+# KDE Connect dong goi kem tool: <thu muc tool>\kdeconnect\bin\kdeconnect-cli.exe
+BUNDLED_KDE_BIN = app_dir() / "kdeconnect" / "bin"
+
+
+def run_cli(cli, *args, timeout=15):
+    return subprocess.run([cli, *args], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=timeout, creationflags=NO_WINDOW)
+
+
 def find_kdeconnect_cli():
+    """Uu tien KDE Connect dong goi kem tool, sau do moi tim ban cai tren may."""
+    bundled = BUNDLED_KDE_BIN / "kdeconnect-cli.exe"
+    if bundled.exists(): return str(bundled)
     for name in ("kdeconnect-cli.exe", "kdeconnect-cli"):
         found = shutil.which(name)
         if found: return found
@@ -151,24 +176,61 @@ def find_kdeconnect_cli():
         if p.exists(): return str(p)
     return None
 
-def get_devices():
+
+def kdeconnect_daemon_running() -> bool:
+    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq kdeconnectd.exe", "/NH"], capture_output=True,
+                         text=True, errors="replace", creationflags=NO_WINDOW).stdout
+    return "kdeconnectd.exe" in out.lower()
+
+
+def ensure_kdeconnect_daemon(cli) -> None:
+    """kdeconnect-cli chi ra lenh; ket noi voi dien thoai do kdeconnectd.exe (chay nen) giu.
+    Chua chay thi bat kdeconnectd.exe cung thu muc voi cli va doi toi khi san sang (toi da ~15s)."""
+    daemon = Path(cli).with_name("kdeconnectd.exe")
+    if not daemon.exists() or kdeconnect_daemon_running():
+        return
+    subprocess.Popen([str(daemon)], cwd=str(daemon.parent), creationflags=NO_WINDOW,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(15):
+        time.sleep(1)
+        try:
+            if run_cli(cli, "-l", "--id-only", timeout=5).returncode == 0:
+                return
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def _cli_lines(text):
+    """Bo dong tong ket kieu '1 device found' / '0 devices found'."""
+    return [l.strip() for l in (text or "").splitlines() if l.strip() and not l.strip().endswith("found")]
+
+
+def get_devices(refresh=False):
+    """(cli, [{"id", "name", "paired"}]). paired=True: da ghep doi VA dang ket noi -> gui duoc ngay.
+    Dung --id-name-only / --id-only de khong phu thuoc dinh dang hien thi (doi theo phien ban KDE Connect)."""
     cli = find_kdeconnect_cli()
     if not cli: return None, []
     try:
-        proc = subprocess.run([cli, "--list-devices"], capture_output=True, text=True, encoding="utf-8", timeout=10)
-        output = (proc.stdout or "")
+        ensure_kdeconnect_daemon(cli)
+        if refresh:
+            run_cli(cli, "--refresh", timeout=10)
+            time.sleep(2)   # cho dien thoai tren cung Wi-Fi tra loi
+        ready = set(_cli_lines(run_cli(cli, "-a", "--id-only").stdout))
         devices = []
-        for line in output.splitlines():
-            if line.startswith("- "):
-                try:
-                    left_part, right_part = line.split(": ", 1)
-                    name = left_part.replace("- ", "").strip()
-                    dev_id = right_part.split(" (")[0].strip()
-                    status = right_part.split(" (")[1].replace(")", "").strip()
-                    devices.append({"name": name, "id": dev_id, "paired": "paired" in status.lower()})
-                except Exception: continue
+        for line in _cli_lines(run_cli(cli, "-l", "--id-name-only").stdout):
+            dev_id, _, name = line.partition(" ")
+            devices.append({"id": dev_id, "name": name.strip() or dev_id, "paired": dev_id in ready})
+        devices.sort(key=lambda d: not d["paired"])   # thiet bi san sang len dau
         return cli, devices
-    except Exception: return cli, []
+    except Exception:
+        return cli, []
+
+
+def is_device_ready(cli, dev_id) -> bool:
+    try:
+        return dev_id in _cli_lines(run_cli(cli, "-a", "--id-only", timeout=10).stdout)
+    except Exception:
+        return False
 
 # ==========================================
 # THREAD GỬI SMS
@@ -191,7 +253,8 @@ class SMSWorker(QThread):
             
             cmd = [self.cli, "-d", self.device_id, "--send-sms", r["message"], "--destination", r["phone"]]
             try:
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+                proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                      timeout=15, creationflags=NO_WINDOW)
                 out = (proc.stdout or "").strip()
                 err = (proc.stderr or "").strip()
                 full_log = f"STDOUT: {out} | STDERR: {err}"
@@ -216,6 +279,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.license_info = license_info
         self.setWindowTitle("SMS Excel • KDE Connect")
+        self.setWindowIcon(QIcon(str(ICON_PATH)))
         self.resize(1280, 780)
         self.rows = []
         self.cli = None
@@ -247,7 +311,15 @@ class MainWindow(QMainWindow):
         self.import_btn.clicked.connect(self.import_file)
         
         self.refresh_btn = QPushButton("Tải lại thiết bị")
-        self.refresh_btn.clicked.connect(self.load_devices)
+        self.refresh_btn.clicked.connect(lambda: self.load_devices(refresh=True))
+
+        self.pair_btn = QPushButton("📱 Ghép đôi điện thoại")
+        self.pair_btn.setToolTip("Ghép đôi điện thoại đang chọn (cài app KDE Connect trên điện thoại, cùng Wi-Fi)")
+        self.pair_btn.clicked.connect(self.pair_device)
+        self.devices = {}
+        self.pair_timer = QTimer(self)
+        self.pair_timer.timeout.connect(self.check_pairing)
+        self.pair_wait_left = 0
 
         self.device_combo = QComboBox()
         self.device_combo.setMinimumWidth(250)
@@ -263,6 +335,7 @@ class MainWindow(QMainWindow):
         top.addWidget(self.refresh_btn)
         top.addWidget(QLabel("Thiết bị gửi:"))
         top.addWidget(self.device_combo)
+        top.addWidget(self.pair_btn)
         top.addWidget(self.history_btn)
         top.addWidget(self.export_btn)
         top.addStretch()
@@ -358,22 +431,74 @@ class MainWindow(QMainWindow):
             return
         self.set_license(info)
 
-    def load_devices(self):
+    def load_devices(self, refresh=False, keep_id=None):
+        self.status_label.setText("Đang tìm điện thoại…")
+        QApplication.processEvents()
         self.device_combo.clear()
-        cli, devices = get_devices()
+        cli, devices = get_devices(refresh)
         self.cli = cli
-        
+        self.devices = {d["id"]: d for d in devices}
+
         if not cli:
-            self.device_combo.addItem("Không tìm thấy KDE Connect CLI", None)
+            self.device_combo.addItem("Không tìm thấy KDE Connect", None)
+            self.status_label.setText(f"Không tìm thấy KDE Connect. Tải tại: {KDE_DOWNLOAD_URL}")
             return
         if not devices:
-            self.device_combo.addItem("Không có thiết bị nào kết nối", None)
+            self.device_combo.addItem("Chưa thấy điện thoại nào", None)
+            self.status_label.setText("Chưa thấy điện thoại: mở app KDE Connect trên điện thoại, "
+                                      "kết nối cùng Wi-Fi với máy tính rồi bấm 'Tải lại thiết bị'.")
             return
 
         for dev in devices:
-            status_text = "Đã ghép đôi" if dev["paired"] else "Chưa ghép đôi"
+            status_text = "Sẵn sàng" if dev["paired"] else "Chưa ghép đôi"
             self.device_combo.addItem(f"{dev['name']} ({status_text})", dev["id"])
-        self.device_combo.setCurrentIndex(0)
+        idx = self.device_combo.findData(keep_id) if keep_id else -1
+        self.device_combo.setCurrentIndex(max(idx, 0))
+        ready = sum(1 for d in devices if d["paired"])
+        self.status_label.setText(f"Tìm thấy {len(devices)} điện thoại, {ready} sẵn sàng gửi."
+                                  + ("" if ready else " Chọn điện thoại rồi bấm 'Ghép đôi điện thoại'."))
+
+    def pair_device(self):
+        dev_id = self.device_combo.currentData()
+        if not self.cli or not dev_id:
+            QMessageBox.information(
+                self, "Ghép đôi điện thoại",
+                "Chưa thấy điện thoại nào.\n\n"
+                "1. Cài app KDE Connect trên điện thoại Android (CH Play).\n"
+                "2. Điện thoại và máy tính dùng chung một mạng Wi-Fi.\n"
+                "3. Mở app KDE Connect trên điện thoại.\n"
+                "4. Bấm 'Tải lại thiết bị', chọn điện thoại rồi bấm 'Ghép đôi điện thoại'.\n\n"
+                "Nếu Windows hỏi quyền tường lửa cho KDE Connect, hãy bấm Allow (Cho phép).")
+            return
+        if self.devices.get(dev_id, {}).get("paired"):
+            QMessageBox.information(self, "Ghép đôi điện thoại", "Điện thoại này đã ghép đôi và sẵn sàng gửi SMS.")
+            return
+        try:
+            run_cli(self.cli, "--pair", "-d", dev_id, timeout=15)
+        except Exception as e:
+            QMessageBox.warning(self, "Ghép đôi điện thoại", f"Không gửi được yêu cầu ghép đôi: {e}")
+            return
+        self.pair_btn.setEnabled(False)
+        self.pair_wait_left = 30   # cho toi da 60s (moi lan 2s)
+        self.pair_timer.start(2000)
+        self.status_label.setText("Đã gửi yêu cầu ghép đôi — hãy bấm 'Chấp nhận' (Accept) trên điện thoại…")
+        QMessageBox.information(
+            self, "Ghép đôi điện thoại",
+            "Đã gửi yêu cầu ghép đôi.\n\nHãy mở điện thoại và bấm 'Chấp nhận' (Accept) trong thông báo của KDE Connect.\n"
+            "Sau khi chấp nhận, nhớ cấp quyền SMS cho app KDE Connect trên điện thoại.")
+
+    def check_pairing(self):
+        dev_id = self.device_combo.currentData()
+        self.pair_wait_left -= 1
+        if dev_id and self.cli and is_device_ready(self.cli, dev_id):
+            self.pair_timer.stop()
+            self.pair_btn.setEnabled(True)
+            self.load_devices(keep_id=dev_id)
+            QMessageBox.information(self, "Ghép đôi điện thoại", "Ghép đôi thành công! Điện thoại đã sẵn sàng gửi SMS.")
+        elif self.pair_wait_left <= 0:
+            self.pair_timer.stop()
+            self.pair_btn.setEnabled(True)
+            self.status_label.setText("Chưa ghép đôi được: chưa bấm Chấp nhận trên điện thoại hoặc mất kết nối. Hãy thử lại.")
 
     def on_device_changed(self, index):
         if index >= 0:
@@ -499,9 +624,15 @@ class MainWindow(QMainWindow):
         if invalid:
             QMessageBox.warning(self, "Lỗi", "Có dòng bị lỗi dữ liệu.")
             return
-        cli = find_kdeconnect_cli()
+        cli = self.cli or find_kdeconnect_cli()
         if not cli:
-            QMessageBox.warning(self, "Lỗi", "Không tìm thấy KDE Connect CLI.")
+            QMessageBox.warning(self, "Lỗi", f"Không tìm thấy KDE Connect.\nTải tại: {KDE_DOWNLOAD_URL}")
+            return
+        if not is_device_ready(cli, self.device_id):
+            QMessageBox.warning(self, "Điện thoại chưa sẵn sàng",
+                                "Điện thoại đang chọn chưa ghép đôi hoặc đang mất kết nối.\n\n"
+                                "Mở app KDE Connect trên điện thoại (cùng Wi-Fi), bấm 'Tải lại thiết bị'; "
+                                "nếu chưa ghép đôi thì bấm 'Ghép đôi điện thoại'.")
             return
         # Kiểm tra lại bản quyền (dùng cache 24h, quá hạn mới gọi server)
         info = ensure_license("verify", self)
@@ -549,6 +680,7 @@ class MainWindow(QMainWindow):
 if __name__ == "__main__":
     init_db()
     app = QApplication(sys.argv)
+    app.setWindowIcon(QIcon(str(ICON_PATH)))
     
     # KÍCH HOẠT GIAO DIỆN QTSHADCN
     try:

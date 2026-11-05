@@ -8,3 +8,6 @@ __pycache__/
 *.log
 zalo_profiles/
 license.json
+
+*.db
+test_run_report.txt

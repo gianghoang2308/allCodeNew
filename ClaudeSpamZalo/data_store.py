@@ -1,6 +1,8 @@
 """Xử lý dữ liệu Excel (đọc, ghi, quản lý trạng thái)."""
 import logging
+import os
 import re
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -196,9 +198,24 @@ class ContactStore:
         if not self.loaded:
             return False
         save_path = Path(filepath) if filepath else self.path
+        temp_path = None
         try:
-            self.df.rename(columns=self._headers).to_excel(save_path, index=False)
+            fd, temp_name = tempfile.mkstemp(
+                prefix=f".{save_path.stem}.",
+                suffix=save_path.suffix or ".xlsx",
+                dir=save_path.parent,
+            )
+            os.close(fd)
+            temp_path = Path(temp_name)
+            self.df.rename(columns=self._headers).to_excel(temp_path, index=False)
+            os.replace(temp_path, save_path)
             return True
-        except PermissionError:
-            log.warning("Không lưu được %s (file đang mở trong Excel?)", save_path)
+        except OSError as e:
+            log.warning("Không lưu được %s: %s", save_path, e)
             return False
+        finally:
+            if temp_path and temp_path.exists():
+                try:
+                    temp_path.unlink()
+                except OSError as e:
+                    log.warning("Không xóa được file tạm %s: %s", temp_path, e)

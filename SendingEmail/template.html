@@ -1,12 +1,108 @@
+```html
 <!DOCTYPE html>
-<html>
-<body style="font-family: Arial, sans-serif;">
-    <h2>Xin chào {{hoten}},</h2>
-    <p>{{noidung}}</p>
-    <p>Chi tiết hợp đồng: <strong>{{mahd}}</strong></p>
-    <p>Số tiền: <strong style="color:red;">{{sotien}} VNĐ</strong></p>
-    <p>Hạn thanh toán: <strong>{{han}}</strong></p>
-    <br>
-    <p>Trân trọng,<br>Phòng Kế Toán</p>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Thông báo thanh toán khoản vay</title>
+</head>
+
+<body style="margin:0; padding:20px; font-family:Arial,Helvetica,sans-serif; background-color:#f4f5f7; color:#333333;">
+
+    <div style="max-width:600px; margin:0 auto; background:#ffffff; border:1px solid #e5e7eb; border-radius:8px; overflow:hidden;">
+
+        <div style="padding:22px; background-color:#174a7e; color:#ffffff; text-align:center;">
+            <h2 style="margin:0; font-size:20px;">THÔNG BÁO NHẮC THANH TOÁN</h2>
+        </div>
+
+        <div style="padding:25px; font-size:14px; line-height:1.7;">
+
+            <p style="margin-top:0;">Kính gửi Quý khách <strong>{{hoten}}</strong>,</p>
+
+            <p>
+                Phòng Kế Toán thông báo Quý khách hiện có khoản thanh toán đến hạn/chưa hoàn tất
+                theo hợp đồng đã ký kết. Kính đề nghị Quý khách kiểm tra thông tin sau:
+            </p>
+
+            <div style="margin:20px 0; padding:18px; background:#f7f9fc; border-left:4px solid #174a7e;">
+
+                <p style="margin:5px 0;">
+                    <strong>Mã hợp đồng:</strong> {{mahd}}
+                </p>
+
+                <p style="margin:12px 0;">
+                    <strong>Số tiền cần thanh toán:</strong>
+                    <span style="color:#d93025; font-size:20px; font-weight:bold;">
+                        {{sotien}} VNĐ
+                    </span>
+                </p>
+
+                <p style="margin:5px 0;">
+                    <strong>Hạn thanh toán:</strong>
+                    <strong style="color:#d93025;">{{han}}</strong>
+                </p>
+
+            </div>
+
+            <p><strong>Nội dung thông báo:</strong></p>
+
+            <p style="padding:12px 15px; background:#fafafa; border:1px solid #eeeeee; border-radius:5px;">
+                {{noidung}}
+            </p>
+
+            <!-- CẢNH BÁO QUAN TRỌNG -->
+            <div style="margin:24px 0; padding:18px; background:#fff3f3; border:1px solid #e5a0a0; border-radius:6px;">
+
+                <h3 style="margin:0 0 12px; color:#c62828; font-size:16px;">
+                    ⚠ CẢNH BÁO VỀ NGHĨA VỤ THANH TOÁN
+                </h3>
+
+                <p style="margin:8px 0; color:#8b1e1e;">
+                    Quý khách vui lòng chủ động thanh toán đầy đủ và đúng thời hạn để tránh
+                    phát sinh tình trạng nợ quá hạn.
+                </p>
+
+                <p style="margin:8px 0; color:#8b1e1e;">
+                    Trường hợp không thực hiện nghĩa vụ thanh toán, khoản vay có thể bị
+                    phân loại vào nhóm nợ có mức độ rủi ro cao hơn, bao gồm nhóm nợ xấu
+                    (nhóm 3, 4, 5) theo quy định áp dụng. Điều này có thể ảnh hưởng
+                    tiêu cực đến lịch sử tín dụng và khả năng tiếp cận các khoản vay
+                    trong tương lai của Quý khách.
+                </p>
+
+                <p style="margin:8px 0; color:#8b1e1e;">
+                    Đồng thời, Quý khách vẫn có trách nhiệm thực hiện đầy đủ nghĩa vụ
+                    trả nợ theo hợp đồng đã ký kết. Trường hợp không thực hiện hoặc
+                    cố tình không thực hiện nghĩa vụ thanh toán, bên cho vay có thể
+                    áp dụng các biện pháp thu hồi nợ và thực hiện quyền khởi kiện
+                    tại cơ quan có thẩm quyền theo hợp đồng và quy định pháp luật.
+                </p>
+
+                <p style="margin:12px 0 0; color:#b71c1c; font-weight:bold;">
+                    Đề nghị Quý khách ưu tiên xử lý khoản thanh toán này sớm nhất
+                    để hạn chế các hậu quả phát sinh.
+                </p>
+
+            </div>
+
+            <p>
+                Nếu Quý khách đã hoàn tất thanh toán, vui lòng bỏ qua thông báo này.
+                Trường hợp cần hỗ trợ hoặc xác nhận số liệu, vui lòng liên hệ bộ phận
+                phụ trách để được hướng dẫn.
+            </p>
+
+            <p style="margin-bottom:0;">
+                Trân trọng,<br>
+                <strong>PHÒNG KẾ TOÁN</strong>
+            </p>
+
+        </div>
+
+        <div style="padding:14px 20px; background:#f4f5f7; text-align:center; color:#777777; font-size:11px;">
+            Email được gửi tự động từ hệ thống thông báo thanh toán.
+        </div>
+
+    </div>
+
 </body>
 </html>

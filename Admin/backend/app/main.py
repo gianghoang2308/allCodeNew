@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 
 from . import config
-from .database import SessionLocal
+from .database import Base, SessionLocal, engine
 from .models import Admin
 from .routers import admins, auth, licenses, users
 from .security import set_password
@@ -13,6 +13,8 @@ from .security import set_password
 
 def seed_default_admin() -> None:
     """Cau truc DB do supabase/migrations quan ly; o day chi tao Super Admin mac dinh neu chua co."""
+    if engine.dialect.name.startswith("sqlite"):
+        Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         if db.scalar(select(Admin).where(Admin.username == config.DEFAULT_ADMIN_USERNAME)) is None:
             admin = Admin(username=config.DEFAULT_ADMIN_USERNAME, full_name="Super Admin", is_superadmin=True)

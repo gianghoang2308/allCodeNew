@@ -2,12 +2,15 @@
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
-from sqlalchemy.dialects.postgresql import INET
+from sqlalchemy.dialects.postgresql import INET as PG_INET
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from . import config
 from .database import Base
 
 TZ = DateTime(timezone=True)
+INET = String(45) if make_url(config.DATABASE_URL).get_backend_name().startswith("sqlite") else PG_INET
 
 
 class Admin(Base):

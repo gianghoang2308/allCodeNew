@@ -16,6 +16,9 @@ services:
         sync: false
       - key: JWT_SECRET
         generateValue: true # Render tự tạo chuỗi ngẫu nhiên. KHÔNG đổi về sau.
+      # Backend chi nhan request qua proxy cua Render -> tin X-Forwarded-For de lay IP that cho rate limit
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"
       - key: JWT_EXPIRE_MINUTES
         value: "720"
       - key: DEFAULT_ADMIN_USERNAME

@@ -1,24 +1,39 @@
-import os
+﻿import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
+
+def _require_env(name: str, default: str | None = None) -> str:
+    value = os.getenv(name, default)
+    if value is None or value == "":
+        if default is None:
+            raise RuntimeError(
+                f"Missing required environment variable: {name}. "
+                "Copy Admin/backend/.env.example to .env and fill in the values before starting the app."
+            )
+        return default
+    return value
+
+
 # PostgreSQL (Supabase: Connect -> Connection string -> URI -> Session pooler)
-# Test nhanh khong can Postgres: DATABASE_URL=sqlite:///test.db
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:5432/zalo_license").strip()
-# Supabase cho chuoi postgres:// hoac postgresql:// -> dung driver psycopg 3
+# Prefer an env file; a local SQLite fallback is allowed only for development.
+DATABASE_URL = _require_env("DATABASE_URL").strip()
+if not DATABASE_URL.startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
+    raise RuntimeError("DATABASE_URL must point to PostgreSQL; SQLite is not supported.")
+# Supabase uses postgres:// or postgresql://; normalize for psycopg 3.
 for _prefix in ("postgres://", "postgresql://"):
     if DATABASE_URL.startswith(_prefix):
         DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL[len(_prefix):]
         break
 
-JWT_SECRET = os.getenv("JWT_SECRET", "change-me")
+JWT_SECRET = _require_env("JWT_SECRET")
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "720"))
 
 DEFAULT_ADMIN_USERNAME = os.getenv("DEFAULT_ADMIN_USERNAME", "admin")
-DEFAULT_ADMIN_PASSWORD = os.getenv("DEFAULT_ADMIN_PASSWORD", "")
+DEFAULT_ADMIN_PASSWORD = _require_env("DEFAULT_ADMIN_PASSWORD")
 
 APP_NAME = os.getenv("APP_NAME", "License Admin — ClaudeSpamZalo")
 # Dia chi trang admin (React) - dung tao link dat lai mat khau trong email

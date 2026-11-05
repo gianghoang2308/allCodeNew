@@ -3,16 +3,16 @@
   <rect width="100" height="100" rx="20" fill="#0f172a" />
   
   <!-- Điện thoại -->
-  <rect x="25" y="15" width="50" height="70" rx="8" fill="#1e293b" stroke="#818cf8" stroke-width="3"/>
+  <rect x="25" y="15" width="50" height="70" rx="8" fill="#1e293b" stroke="#60a5fa" stroke-width="3"/>
   
   <!-- Màn hình điện thoại -->
   <rect x="30" y="25" width="40" height="45" rx="3" fill="#334155" />
   
   <!-- Nút Home -->
-  <circle cx="50" cy="78" r="4" fill="#818cf8" />
+  <circle cx="50" cy="78" r="4" fill="#60a5fa" />
   
   <!-- Bong bóng chat (SMS) -->
-  <path d="M 45 40 L 75 40 A 8 8 0 0 1 83 48 L 83 58 A 8 8 0 0 1 75 66 L 55 66 L 45 75 L 48 66 L 45 66 A 8 8 0 0 1 37 58 L 37 48 A 8 8 0 0 1 45 40 Z" fill="#4f46e5" />
+  <path d="M 45 40 L 75 40 A 8 8 0 0 1 83 48 L 83 58 A 8 8 0 0 1 75 66 L 55 66 L 45 75 L 48 66 L 45 66 A 8 8 0 0 1 37 58 L 37 48 A 8 8 0 0 1 45 40 Z" fill="#2563eb" />
   
   <!-- Dấu 3 chấm trong bong bóng chat -->
   <circle cx="48" cy="53" r="2" fill="#ffffff" />

@@ -201,12 +201,13 @@ class AccountTab(ctk.CTkFrame):
         self.lbl_file.pack(side="left", padx=10)
         self.lbl_status = ctk.CTkLabel(f, text="Sẵn sàng", text_color="gray")
         self.lbl_status.pack(side="left", padx=15)
-        ctk.CTkButton(f, text="Xuất Excel", width=100, command=self.export_excel).pack(side="right", padx=5)
-        self.btn_logout = ctk.CTkButton(f, text="Đăng xuất", width=100, fg_color="#7f8c8d",
-                                        hover_color="#95a5a6", command=self.logout)
+        ctk.CTkButton(f, text="Xuất Excel", width=100, fg_color="#217346", hover_color="#185C37",
+                      command=self.export_excel).pack(side="right", padx=5)
+        self.btn_logout = ctk.CTkButton(f, text="Đăng xuất", width=100, fg_color="#c0392b",
+                                        hover_color="#922b21", command=self.logout)
         self.btn_logout.pack(side="right", padx=5)
-        self.btn_login = ctk.CTkButton(f, text="Đăng nhập Zalo", width=130, fg_color="#8e44ad",
-                                       hover_color="#9b59b6", command=self.login)
+        self.btn_login = ctk.CTkButton(f, text="Đăng nhập Zalo", width=130, fg_color="#1f6aa5",
+                                       hover_color="#174f7e", command=self.login)
         self.btn_login.pack(side="right", padx=5)
 
     def _build_table(self):
@@ -436,8 +437,13 @@ class AccountTab(ctk.CTkFrame):
             return
         path = filedialog.asksaveasfilename(defaultextension=".xlsx", filetypes=[("Excel files", "*.xlsx")])
         if path:
-            self.store.save(path)
-            messagebox.showinfo("Thành công", f"Đã xuất file:\n{path}")
+            if self.store.save(path):
+                messagebox.showinfo("Thành công", f"Đã xuất file:\n{path}")
+            else:
+                messagebox.showwarning(
+                    "Chưa xuất được Excel",
+                    "Không ghi được file. Hãy kiểm tra quyền ghi và đóng file nếu đang mở trong Excel, rồi thử lại.",
+                )
 
     # ================== ĐĂNG NHẬP / THÔNG TIN TÀI KHOẢN ==================
     def login(self, on_done=None):
@@ -961,8 +967,10 @@ class ZaloSenderApp(ctk.CTk):
         self.card_list.pack(fill="both", expand=True, padx=5)
 
         ctk.CTkButton(f, text="+ Thêm tài khoản", command=self.add_account).pack(fill="x", padx=10, pady=(8, 4))
-        ctk.CTkButton(f, text="Đăng nhập tất cả", fg_color="#8e44ad", hover_color="#9b59b6",
+        ctk.CTkButton(f, text="Đăng nhập tất cả", fg_color="#1f6aa5", hover_color="#174f7e",
                       command=self.login_all).pack(fill="x", padx=10, pady=4)
+        ctk.CTkButton(f, text="Thoát tất cả tài khoản Zalo", fg_color="#c0392b", hover_color="#922b21",
+                      command=self.logout_all).pack(fill="x", padx=10, pady=4)
         row = ctk.CTkFrame(f, fg_color="transparent")
         row.pack(fill="x", padx=10, pady=4)
         ctk.CTkButton(row, text="Đổi tên", width=70, command=self.rename_account).pack(side="left", expand=True, fill="x", padx=(0, 3))
@@ -1039,6 +1047,26 @@ class ZaloSenderApp(ctk.CTk):
                                "Quét xong cửa sổ tự đóng và chuyển sang tài khoản tiếp theo."):
             self._login_next(queue)
 
+    def logout_all(self):
+        running = [tab.name for tab in self.tabs.values() if tab.is_running]
+        if running:
+            messagebox.showwarning(
+                "Không thể đăng xuất",
+                "Hãy dừng các tài khoản đang chạy trước khi đăng xuất tất cả.",
+            )
+            return
+        if not messagebox.askyesno(
+            "Thoát tất cả tài khoản Zalo",
+            f"Đăng xuất {len(self.accounts)} tài khoản Zalo?\n"
+            "Các phiên đăng nhập đã lưu sẽ bị xóa; lần sau cần quét QR lại.",
+        ):
+            return
+        for tab in self.tabs.values():
+            accounts.delete_profile(tab.account)
+            tab._status("Đã đăng xuất", "gray")
+            self.refresh_card(tab)
+        accounts.save(self.accounts)
+
     def _login_next(self, queue: list[AccountTab]):
         while queue:
             tab = queue.pop(0)
@@ -1085,7 +1113,7 @@ class ZaloSenderApp(ctk.CTk):
         if len(self.accounts) >= self.max_accounts:
             plan = licensing.PLAN_LABELS.get(self.license_info["plan"], "").upper()
             messagebox.showwarning("Bản quyền", f"Gói {plan} tối đa {self.max_accounts} tài khoản Zalo.\n"
-                                                "Liên hệ quản trị viên để nâng cấp gói.")
+                                                "Mua thêm key để mở khóa.")
             return
         name = self._ask_name("Thêm tài khoản", f"Tài khoản {len(self.accounts) + 1}")
         if not name:

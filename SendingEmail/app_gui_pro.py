@@ -1,5 +1,7 @@
 import os
 import re
+import json
+import html
 import smtplib
 import ssl
 import time
@@ -29,17 +31,61 @@ SMTP_USER = os.getenv("SMTP_USER")
 SMTP_PASS = os.getenv("SMTP_PASS")
 FROM_NAME = os.getenv("FROM_NAME", "Hệ thống")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+APP_DATA_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "SpamEmail"
+EMAIL_TEMPLATES_FILE = APP_DATA_DIR / "email_templates.json"
+def eligible_email_rows(rows):
+    return [
+        row for row in rows
+        if row.get("selected") and EMAIL_RE.match(row.get("email", ""))
+        and row.get("status") != "Thành công"
+    ]
+
+
+def render_template(template, row, escape_html=False):
+    for key in ("email", "hoten", "mahd", "han", "sotien", "noidung"):
+        value = str(row.get(key) or "")
+        if escape_html:
+            value = html.escape(value, quote=True)
+        template = template.replace("{{" + key + "}}", value)
+    return template
+
+
+def load_email_templates():
+    if EMAIL_TEMPLATES_FILE.exists():
+        templates = json.loads(EMAIL_TEMPLATES_FILE.read_text(encoding="utf-8"))
+        if not isinstance(templates, list) or not templates or not all(
+            isinstance(item, dict) and isinstance(item.get("name"), str)
+            and isinstance(item.get("subject"), str) and isinstance(item.get("body"), str)
+            for item in templates
+        ):
+            raise ValueError("Danh sách mẫu Email không đúng định dạng.")
+        return templates
+
+    template_path = Path(__file__).with_name("template.html")
+    body = template_path.read_text(encoding="utf-8") if template_path.exists() else (
+        "<p>Kính gửi {{hoten}},</p><p>{{noidung}}</p>"
+    )
+    return [{"name": "Mẫu mặc định", "subject": "Thông báo thanh toán hợp đồng {{mahd}}", "body": body}]
+
+
+def save_email_templates(templates):
+    APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    temp_path = EMAIL_TEMPLATES_FILE.with_suffix(".tmp")
+    temp_path.write_text(json.dumps(templates, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temp_path, EMAIL_TEMPLATES_FILE)
 
 class EmailAppPro(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("Email Sender • Pro Connect")
-        self.geometry("1100x700")
+        self.geometry("1500x800")
         
         # Biến lưu trữ
         self.data_rows = [] 
         self.is_running = False
         self.stop_flag = False
+        self.email_templates = load_email_templates()
+        self.active_template_index = 0
         
         self.setup_ui()
 
@@ -60,7 +106,11 @@ class EmailAppPro(ctk.CTk):
         self.btn_import = ctk.CTkButton(top_frame, text="Import Excel...", command=self.import_excel, width=120)
         self.btn_import.pack(side="left", padx=(0, 10))
 
-        ctk.CTkLabel(top_frame, text="Excel: Số điện thoại | Họ tên | Mã HĐ | Hạn thanh toán | Số tiền | Nội dung", text_color="gray").pack(side="left", padx=10)
+        ctk.CTkLabel(
+            top_frame,
+            text="Excel: Email | Họ tên | Mã HĐ | Hạn thanh toán | Số tiền | Nội dung",
+            text_color="gray",
+        ).pack(side="left", padx=10)
 
         self.btn_export = ctk.CTkButton(top_frame, text="Xuất Excel", command=self.export_excel, width=100, fg_color="#444444", hover_color="#555555")
         self.btn_export.pack(side="right", padx=5)
@@ -73,9 +123,50 @@ class EmailAppPro(ctk.CTk):
         self.entry_search = ctk.CTkEntry(search_frame, placeholder_text="Tìm kiếm...", textvariable=self.search_var)
         self.entry_search.pack(fill="x")
 
-        # --- TABLE FRAME ---
-        table_frame = ctk.CTkFrame(self)
-        table_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        # --- TABLE + EMAIL TEMPLATE PANEL ---
+        content_frame = ctk.CTkFrame(self, fg_color="transparent")
+        content_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+
+        template_panel = ctk.CTkFrame(content_frame, width=320)
+        template_panel.pack(side="right", fill="y", padx=(10, 0))
+        template_panel.pack_propagate(False)
+        ctk.CTkLabel(template_panel, text="Mẫu Email", font=("Arial", 16, "bold")).pack(pady=(10, 4))
+        self.template_picker = ctk.CTkOptionMenu(
+            template_panel,
+            values=[item["name"] for item in self.email_templates],
+            command=self.select_email_template,
+        )
+        self.template_picker.pack(fill="x", padx=10, pady=4)
+        self.template_name_entry = ctk.CTkEntry(template_panel, placeholder_text="Tên mẫu")
+        self.template_name_entry.pack(fill="x", padx=10, pady=4)
+        self.template_subject_entry = ctk.CTkEntry(template_panel, placeholder_text="Tiêu đề email")
+        self.template_subject_entry.pack(fill="x", padx=10, pady=4)
+        ctk.CTkLabel(
+            template_panel,
+            text="Nội dung hỗ trợ {{hoten}}, {{mahd}}, {{han}}, {{sotien}}, {{noidung}}, {{email}}",
+            text_color="gray",
+            wraplength=285,
+            justify="left",
+        ).pack(fill="x", padx=10, pady=(4, 2))
+        self.template_body_editor = ctk.CTkTextbox(template_panel, wrap="word")
+        self.template_body_editor.pack(fill="both", expand=True, padx=10, pady=4)
+        template_buttons = ctk.CTkFrame(template_panel, fg_color="transparent")
+        template_buttons.pack(fill="x", padx=8, pady=(4, 10))
+        ctk.CTkButton(template_buttons, text="Lưu mẫu", command=self.save_current_template).pack(
+            side="left", expand=True, fill="x", padx=2
+        )
+        ctk.CTkButton(template_buttons, text="Mẫu mới", command=self.add_email_template).pack(
+            side="left", expand=True, fill="x", padx=2
+        )
+        ctk.CTkButton(
+            template_buttons, text="Xóa", fg_color="#7f8c8d", hover_color="#95a5a6",
+            command=self.delete_email_template,
+        ).pack(side="left", expand=True, fill="x", padx=2)
+        self.template_picker.set(self.email_templates[0]["name"])
+        self.load_template_into_editor(0)
+
+        table_frame = ctk.CTkFrame(content_frame)
+        table_frame.pack(side="left", fill="both", expand=True)
 
         style = tk.ttk.Style()
         style.theme_use("clam")
@@ -83,25 +174,23 @@ class EmailAppPro(ctk.CTk):
         style.configure("Treeview.Heading", background="#1f1f1f", foreground="white", relief="flat")
         style.map("Treeview", background=[('selected', '#1f538d')])
 
-        columns = ("select", "sdt", "hoten", "mahd", "han", "sotien", "noidung", "check", "status")
+        columns = ("select", "email", "hoten", "mahd", "han", "sotien", "noidung", "status")
         self.tree = tk.ttk.Treeview(table_frame, columns=columns, show="headings", selectmode="extended")
         
         self.tree.heading("select", text="☑")
         self.tree.column("select", width=40, anchor="center")
-        self.tree.heading("sdt", text="SĐT")
-        self.tree.column("sdt", width=100)
-        self.tree.heading("hoten", text="Họ tên")
-        self.tree.column("hoten", width=150)
+        self.tree.heading("email", text="Email khách hàng")
+        self.tree.column("email", width=190, anchor="center")
+        self.tree.heading("hoten", text="Họ tên", anchor="center")
+        self.tree.column("hoten", width=150, anchor="center")
         self.tree.heading("mahd", text="Mã hợp đồng")
         self.tree.column("mahd", width=100, anchor="center")
         self.tree.heading("han", text="Hạn thanh toán")
         self.tree.column("han", width=100, anchor="center")
-        self.tree.heading("sotien", text="Số tiền")
-        self.tree.column("sotien", width=120, anchor="e")
+        self.tree.heading("sotien", text="Số tiền", anchor="center")
+        self.tree.column("sotien", width=120, anchor="center")
         self.tree.heading("noidung", text="Nội dung")
         self.tree.column("noidung", width=250)
-        self.tree.heading("check", text="Kiểm tra")
-        self.tree.column("check", width=80, anchor="center")
         self.tree.heading("status", text="Trạng thái")
         self.tree.column("status", width=100, anchor="center")
 
@@ -144,6 +233,75 @@ class EmailAppPro(ctk.CTk):
         bg, fg = banner_colors(info)
         self.lbl_license.configure(text="   " + LICENSE.status_text(info), fg_color=bg, text_color=fg)
 
+    def load_template_into_editor(self, index):
+        self.active_template_index = index
+        template = self.email_templates[index]
+        self.template_name_entry.delete(0, "end")
+        self.template_name_entry.insert(0, template["name"])
+        self.template_subject_entry.delete(0, "end")
+        self.template_subject_entry.insert(0, template["subject"])
+        self.template_body_editor.delete("1.0", "end")
+        self.template_body_editor.insert("1.0", template["body"])
+
+    def select_email_template(self, name):
+        index = next((i for i, item in enumerate(self.email_templates) if item["name"] == name), None)
+        if index is not None:
+            self.load_template_into_editor(index)
+
+    def save_current_template(self):
+        name = self.template_name_entry.get().strip()
+        subject = self.template_subject_entry.get().strip()
+        body = self.template_body_editor.get("1.0", "end-1c")
+        if not name or not subject or not body.strip():
+            messagebox.showwarning("Thiếu thông tin", "Tên mẫu, tiêu đề và nội dung không được để trống.")
+            return
+        if any(i != self.active_template_index and item["name"] == name
+               for i, item in enumerate(self.email_templates)):
+            messagebox.showwarning("Trùng tên", "Tên mẫu đã tồn tại. Hãy chọn tên khác.")
+            return
+        self.email_templates[self.active_template_index] = {"name": name, "subject": subject, "body": body}
+        try:
+            save_email_templates(self.email_templates)
+        except OSError as e:
+            messagebox.showerror("Lỗi lưu mẫu", f"Không lưu được mẫu Email:\n{e}")
+            return
+        self.template_picker.configure(values=[item["name"] for item in self.email_templates])
+        self.template_picker.set(name)
+        self.lbl_status.configure(text=f"Đã lưu mẫu “{name}”.", text_color="#4caf50")
+
+    def add_email_template(self):
+        name = f"Mẫu {len(self.email_templates) + 1}"
+        while any(item["name"] == name for item in self.email_templates):
+            name += " mới"
+        self.email_templates.append({
+            "name": name,
+            "subject": "Tiêu đề email",
+            "body": "<p>Kính gửi {{hoten}},</p>\n<p>{{noidung}}</p>",
+        })
+        self.active_template_index = len(self.email_templates) - 1
+        self.template_picker.configure(values=[item["name"] for item in self.email_templates])
+        self.template_picker.set(name)
+        self.load_template_into_editor(self.active_template_index)
+        self.save_current_template()
+
+    def delete_email_template(self):
+        if len(self.email_templates) <= 1:
+            messagebox.showinfo("Mẫu Email", "Cần giữ lại ít nhất một mẫu.")
+            return
+        template = self.email_templates[self.active_template_index]
+        if not messagebox.askyesno("Xóa mẫu", f"Xóa mẫu “{template['name']}”?"):
+            return
+        del self.email_templates[self.active_template_index]
+        self.active_template_index = min(self.active_template_index, len(self.email_templates) - 1)
+        try:
+            save_email_templates(self.email_templates)
+        except OSError as e:
+            messagebox.showerror("Lỗi lưu mẫu", f"Không lưu được thay đổi:\n{e}")
+            return
+        self.template_picker.configure(values=[item["name"] for item in self.email_templates])
+        self.template_picker.set(self.email_templates[self.active_template_index]["name"])
+        self.load_template_into_editor(self.active_template_index)
+
     def on_change_key(self):
         if self.is_running:
             messagebox.showwarning("Đang gửi", "Hãy dừng gửi email trước khi đổi key.")
@@ -174,7 +332,6 @@ class EmailAppPro(ctk.CTk):
             header = [str(c).strip().lower() if c else "" for c in rows[0]]
             col_map = {
                 "email": next((i for i, h in enumerate(header) if "email" in h or "thư" in h), -1),
-                "sdt": next((i for i, h in enumerate(header) if "điện thoại" in h or "sđt" in h), -1),
                 "hoten": next((i for i, h in enumerate(header) if "tên" in h), -1),
                 "mahd": next((i for i, h in enumerate(header) if "hợp đồng" in h or "mã hđ" in h), -1),
                 "han": next((i for i, h in enumerate(header) if "hạn" in h), -1),
@@ -201,18 +358,22 @@ class EmailAppPro(ctk.CTk):
 
                 self.data_rows.append({
                     "email": email,
-                    "sdt": get_val("sdt"),
                     "hoten": get_val("hoten"),
                     "mahd": get_val("mahd"),
                     "han": get_val("han"),
                     "sotien": get_val("sotien"),
                     "noidung": get_val("noidung"),
-                    "check": "Hợp lệ" if EMAIL_RE.match(email) else "Lỗi Email",
-                    "status": "Chưa gửi",
-                    "selected": True
+                    "status": "Chưa gửi" if EMAIL_RE.match(email) else "Lỗi Email",
+                    "selected": bool(EMAIL_RE.match(email)),
                 })
             self.update_table()
-            self.lbl_status.configure(text=f"Đã tải {len(self.data_rows)} dòng dữ liệu.", text_color="#4caf50")
+            valid = sum(1 for item in self.data_rows if item["selected"])
+            invalid = len(self.data_rows) - valid
+            self.lbl_status.configure(
+                text=f"Đã tải {len(self.data_rows)} dòng; {valid} email hợp lệ đã được chọn"
+                     + (f", {invalid} email sai định dạng." if invalid else "."),
+                text_color="#4caf50" if not invalid else "#f0ad4e",
+            )
         except Exception as e:
             messagebox.showerror("Lỗi đọc file", str(e))
 
@@ -225,9 +386,9 @@ class EmailAppPro(ctk.CTk):
             if row["status"] == "Thành công": tag = "success"
             elif row["status"] == "Thất bại": tag = "fail"
             
-            self.tree.insert("", "end", values=(
-                chk_text, row["sdt"], row["hoten"], row["mahd"], row["han"], 
-                row["sotien"], row["noidung"], row["check"], row["status"]
+            self.tree.insert("", "end", iid=str(i), values=(
+                chk_text, row["email"], row["hoten"], row["mahd"], row["han"],
+                row["sotien"], row["noidung"], row["status"]
             ), tags=(tag,))
         self.tree.tag_configure("success", foreground="#4caf50")
         self.tree.tag_configure("fail", foreground="#f44336")
@@ -239,12 +400,16 @@ class EmailAppPro(ctk.CTk):
             if col == "#1":
                 item = self.tree.identify_row(event.y)
                 if item:
-                    idx = self.tree.index(item)
-                    self.data_rows[idx]["selected"] = not self.data_rows[idx]["selected"]
-                    self.update_table()
+                    idx = int(item)   # iid cua moi dong = chi so trong self.data_rows
+                    row = self.data_rows[idx]
+                    row["selected"] = not row["selected"]
+                    # Chi doi o tick cua dong nay -> giu nguyen bo loc tim kiem va vi tri cuon
+                    self.tree.set(item, "select", "☑" if row["selected"] else "☐")
+                    return "break"
 
     def select_all(self):
-        for r in self.data_rows: r["selected"] = True
+        for r in self.data_rows:
+            r["selected"] = bool(EMAIL_RE.match(r["email"]))
         self.update_table()
 
     def deselect_all(self):
@@ -258,9 +423,9 @@ class EmailAppPro(ctk.CTk):
         for i, row in enumerate(self.data_rows):
             if keyword in str(row).lower():
                 chk_text = "☑" if row["selected"] else "☐"
-                self.tree.insert("", "end", values=(
-                    chk_text, row["sdt"], row["hoten"], row["mahd"], row["han"], 
-                    row["sotien"], row["noidung"], row["check"], row["status"]
+                self.tree.insert("", "end", iid=str(i), values=(
+                    chk_text, row["email"], row["hoten"], row["mahd"], row["han"],
+                    row["sotien"], row["noidung"], row["status"]
                 ))
 
     def export_excel(self):
@@ -270,9 +435,9 @@ class EmailAppPro(ctk.CTk):
         from openpyxl import Workbook
         wb = Workbook()
         ws = wb.active
-        ws.append(["Email", "SĐT", "Họ tên", "Mã HĐ", "Hạn thanh toán", "Số tiền", "Nội dung", "Trạng thái"])
+        ws.append(["Email", "Họ tên", "Mã HĐ", "Hạn thanh toán", "Số tiền", "Nội dung", "Trạng thái"])
         for r in self.data_rows:
-            ws.append([r["email"], r["sdt"], r["hoten"], r["mahd"], r["han"], r["sotien"], r["noidung"], r["status"]])
+            ws.append([r["email"], r["hoten"], r["mahd"], r["han"], r["sotien"], r["noidung"], r["status"]])
         wb.save(path)
         messagebox.showinfo("Thành công", "Đã xuất file Excel!")
 
@@ -281,22 +446,23 @@ class EmailAppPro(ctk.CTk):
         if not selected_row:
             messagebox.showwarning("Chú ý", "Vui lòng chọn 1 dòng để xem trước.")
             return
-        template_path = "template.html"
-        if os.path.exists(template_path):
-            html = Path(template_path).read_text(encoding="utf-8")
-            for k, v in selected_row.items():
-                html = html.replace(f"{{{{{k}}}}}", str(v))
-        else:
-            html = f"<h3>Xem trước Email gửi đến: {selected_row['email']}</h3>"
-            html += f"<p>Xin chào {selected_row['hoten']},</p>"
-            html += f"<p>{selected_row['noidung']}</p>"
+        template = self.current_email_template()
+        subject = render_template(template["subject"], selected_row)
+        body = render_template(template["body"], selected_row, escape_html=True)
         preview_win = ctk.CTkToplevel(self)
         preview_win.title("Xem trước Email")
         preview_win.geometry("600x500")
         textbox = ctk.CTkTextbox(preview_win)
         textbox.pack(fill="both", expand=True, padx=10, pady=10)
-        textbox.insert("1.0", html)
+        textbox.insert("1.0", f"Tiêu đề: {subject}\n\n{body}")
         textbox.configure(state="disabled")
+
+    def current_email_template(self):
+        return {
+            "name": self.template_name_entry.get().strip(),
+            "subject": self.template_subject_entry.get().strip(),
+            "body": self.template_body_editor.get("1.0", "end-1c"),
+        }
 
     def start_sending(self):
         if self.is_running: return
@@ -306,9 +472,12 @@ class EmailAppPro(ctk.CTk):
         except:
             delay = 5
             
-        to_send = [r for r in self.data_rows if r["selected"] and r["check"] == "Hợp lệ" and r["status"] != "Thành công"]
+        to_send = eligible_email_rows(self.data_rows)
         if not to_send:
-            messagebox.showinfo("Thông báo", "Không có email hợp lệ nào được chọn để gửi.")
+            messagebox.showinfo(
+                "Thông báo",
+                "Chưa chọn email nào để gửi (hoặc các email đã chọn sai định dạng / đã gửi thành công).",
+            )
             return
 
         if not messagebox.askyesno("Xác nhận", f"Bạn có chắc muốn gửi {len(to_send)} email?"):
@@ -320,18 +489,29 @@ class EmailAppPro(ctk.CTk):
             return
         self.set_license(info)
 
+        template = self.current_email_template()
+        if not template["subject"] or not template["body"].strip():
+            messagebox.showwarning("Thiếu mẫu", "Tiêu đề và nội dung mẫu email không được để trống.")
+            return
+
         self.is_running = True
         self.stop_flag = False
         self.btn_send.configure(state="disabled", text="ĐANG GỬI...")
         self.btn_stop.configure(state="normal")
         self.lbl_status.configure(text="Đang kết nối SMTP...", text_color="orange")
 
-        threading.Thread(target=self.process_sending, args=(to_send, delay), daemon=True).start()
+        threading.Thread(target=self.process_sending, args=(to_send, delay, template), daemon=True).start()
 
-    def process_sending(self, to_send, delay):
+    def process_sending(self, to_send, delay, email_template=None):
+        to_send = eligible_email_rows(to_send)
+        if not to_send:
+            self.after(0, lambda: self.lbl_status.configure(
+                text="Không gửi: chưa chọn email hợp lệ nào.",
+                text_color="#f0ad4e",
+            ))
+            return
         try:
-            template_path = "template.html"
-            template = Path(template_path).read_text(encoding="utf-8") if os.path.exists(template_path) else "Nội dung: {{noidung}}"
+            template = email_template or self.current_email_template()
 
             context = ssl.create_default_context()
             with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=context, timeout=30) as server:
@@ -345,11 +525,8 @@ class EmailAppPro(ctk.CTk):
                     email_to = r["email"]
                     self.lbl_status.configure(text=f"Đang gửi {i+1}/{len(to_send)}: {email_to}")
                     
-                    html_content = template
-                    for k, v in r.items():
-                        html_content = html_content.replace(f"{{{{{k}}}}}", str(v))
-
-                    subject = f"Thông báo thanh toán hợp đồng {r['mahd']}" if r['mahd'] else "Thông báo thanh toán"
+                    html_content = render_template(template["body"], r, escape_html=True)
+                    subject = render_template(template["subject"], r)
                     msg = EmailMessage()
                     msg["Subject"] = subject
                     msg["From"] = formataddr((FROM_NAME, SMTP_USER))
@@ -397,5 +574,7 @@ if __name__ == "__main__":
     else:
         app.set_license(license_info)
         app.after(60 * 60 * 1000, app.recheck_license)
-        app.deiconify()
+        # customtkinter: withdraw() truoc mainloop -> mainloop() an lai cua so khi to mau thanh tieu de (Windows).
+        # Hien cua so sau khi mainloop da chay de khong bi an mat.
+        app.after(0, app.deiconify)
         app.mainloop()
