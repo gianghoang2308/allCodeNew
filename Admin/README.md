@@ -70,6 +70,25 @@ npm run dev                 # http://localhost:5173
 ```
 Vite proxy `/api` → `http://127.0.0.1:8000`. Khi deploy riêng, build với `VITE_API_URL=https://your-api npm run build`.
 
+## Deploy lên hostless.cloud (1 container) + Supabase
+
+Database giữ trên Supabase. Frontend + backend đóng chung 1 Docker image (`Admin/Dockerfile`): backend FastAPI phục vụ luôn trang React đã build → cùng 1 domain, không cần `VITE_API_URL`/CORS.
+
+- **Thư mục gốc (build context)**: `Admin/` — **Dockerfile**: `Admin/Dockerfile`
+- **Cổng**: `8000` (hoặc host tự cấp qua biến `PORT`) — **Health check**: `/api/health`
+- **Biến môi trường** (nhập trên hostless, KHÔNG commit `.env`):
+
+| Biến | Giá trị |
+|------|---------|
+| `DATABASE_URL` | URI Supabase **Session pooler** (cổng 5432) |
+| `JWT_SECRET` | chuỗi ngẫu nhiên dài, đặt 1 lần rồi không đổi |
+| `DEFAULT_ADMIN_PASSWORD` | mật khẩu Super Admin (chỉ dùng khi chưa có tài khoản `admin`) |
+| `FRONTEND_URL` | URL thật của app trên hostless, vd `https://admin.xxx.hostless.cloud` (link trong email quên MK) |
+| `CORS_ORIGINS` | cùng URL trên |
+| `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` `SMTP_FROM_EMAIL` | vd Gmail: `smtp.gmail.com`, `465`, App Password |
+
+Thử trên máy (không cần Docker): `cd frontend && npm run build`, rồi `cd ../backend && set FRONTEND_DIST=../frontend/dist && python run.py` → mở http://localhost:8000.
+
 ## Deploy lên Render + Supabase
 
 1. **Supabase** → tạo project → nút **Connect** (hoặc Project Settings → Database) → **Connection string → URI**, chọn **Session pooler** (cổng 5432).
