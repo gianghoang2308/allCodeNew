@@ -74,7 +74,8 @@ Vite proxy `/api` → `http://127.0.0.1:8000`. Khi deploy riêng, build với `V
 
 Database giữ trên Supabase. Frontend + backend đóng chung 1 Docker image (`Admin/Dockerfile`): backend FastAPI phục vụ luôn trang React đã build → cùng 1 domain, không cần `VITE_API_URL`/CORS.
 
-- **Thư mục gốc (build context)**: `Admin/` — **Dockerfile**: `Admin/Dockerfile`
+- **Repo**: `gianghoang2308/Admin`, nhánh `main` — **Build**: Dockerfile ở gốc repo (`Dockerfile`), build context = gốc repo
+  (trong repo tổng `allCodeNew` thì là thư mục `Admin/`)
 - **Cổng**: `8000` (hoặc host tự cấp qua biến `PORT`) — **Health check**: `/api/health`
 - **Biến môi trường** (nhập trên hostless, KHÔNG commit `.env`):
 
