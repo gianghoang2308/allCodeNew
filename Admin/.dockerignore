@@ -7,4 +7,3 @@ backend/static
 backend/*.db
 docs
 supabase
-render.yaml

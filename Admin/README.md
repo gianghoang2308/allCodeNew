@@ -81,11 +81,16 @@ Database giữ trên Supabase. Frontend + backend đóng chung 1 Docker image (`
 - **Repo**: `gianghoang2308/Admin`, nhánh `main` — **Build**: Dockerfile ở gốc repo (`Dockerfile`), build context = gốc repo
   (trong repo tổng `allCodeNew` thì là thư mục `Admin/`)
 - **Cổng**: `8000` (hoặc host tự cấp qua biến `PORT`) — **Health check**: `/api/health`
+- **Cài đặt hostless** (Settings → `hostless.yaml`): chỉ **1 dịch vụ**, KHÔNG tạo dịch vụ riêng cho `backend/` hay `frontend/`
+  - Build system: **Dockerfile** (không để `auto`: hostless sẽ dùng Railpack và báo "could not determine how to build the app")
+  - `dockerfile_path: Dockerfile`
+  - `working_directory: /` (KHÔNG để `/backend`: code trong container nằm ở `/app`, để `/backend` thì app không chạy được)
+  - `health_check.http_path: /api/health`
 - **Biến môi trường** (nhập trên hostless, KHÔNG commit `.env`):
 
 | Biến | Giá trị |
 |------|---------|
-| `DATABASE_URL` | URI Supabase **Session pooler** (cổng 5432) |
+| `DATABASE_URL` | URI Supabase **Session pooler** (cổng 5432), dạng `postgresql://postgres.<ref>:<mật khẩu>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres` — KHÔNG phải link `https://supabase.com/dashboard/...`; không dùng Direct connection (`db.xxx.supabase.co`, chỉ IPv6); mật khẩu có `@ # / :` phải URL-encode (`@` → `%40`) |
 | `JWT_SECRET` | chuỗi ngẫu nhiên dài, đặt 1 lần rồi không đổi |
 | `DEFAULT_ADMIN_PASSWORD` | mật khẩu Super Admin (chỉ dùng khi chưa có tài khoản `admin`) |
 | `FRONTEND_URL` | URL thật của app trên hostless, vd `https://admin.xxx.hostless.cloud` (link trong email quên MK) |
@@ -94,18 +99,7 @@ Database giữ trên Supabase. Frontend + backend đóng chung 1 Docker image (`
 
 Thử trên máy (không cần Docker): `cd frontend && npm run build`, rồi `cd ../backend && set FRONTEND_DIST=../frontend/dist && python run.py` → mở http://localhost:8000.
 
-## Deploy lên Render + Supabase
-
-1. **Supabase** → tạo project → nút **Connect** (hoặc Project Settings → Database) → **Connection string → URI**, chọn **Session pooler** (cổng 5432).
-   - Không dùng *Direct connection* (`db.xxx.supabase.co`): chỉ có IPv6, Render không kết nối được.
-   - Mật khẩu có ký tự đặc biệt (`@ # / :` …) phải URL-encode, vd `@` → `%40`.
-2. **Render** → New → **Blueprint** → chọn repo này (đọc `render.yaml` ở thư mục gốc). Khi được hỏi, nhập:
-   - `DATABASE_URL`: chuỗi URI ở bước 1
-   - `DEFAULT_ADMIN_PASSWORD`: mật khẩu Super Admin
-   - `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`: tài khoản gửi email quên mật khẩu (vd Gmail + App Password). Thiếu SMTP thì chức năng *Quên mật khẩu* không gửi được email (backend chỉ ghi cảnh báo).
-3. Nếu Render đổi tên service do trùng, sửa `CORS_ORIGINS`, `FRONTEND_URL` (API) và `VITE_API_URL` (web) cho khớp URL thật rồi deploy lại.
-
-Lưu ý: `JWT_SECRET` do Render tự sinh — đừng đổi. Gói Free của Render ngủ sau 15 phút không có request (lần gọi đầu mất ~30–50s); Supabase Free tạm dừng project sau 7 ngày không có truy cập.
+Lấy `DATABASE_URL`: Supabase → nút **Connect** (hoặc Project Settings → Database) → **Connection string → URI** → chọn **Session pooler**. Thiếu SMTP thì chức năng *Quên mật khẩu* không gửi được email (backend chỉ ghi cảnh báo). Supabase Free tạm dừng project sau 7 ngày không có truy cập.
 
 ## App ClaudeSpamZalo
 
