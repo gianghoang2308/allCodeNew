@@ -94,7 +94,8 @@ export default function Licenses({ me, userFilter, clearUserFilter }) {
       <div className="header">
         <div className="muted">
           {isSingleMachine(product)
-            ? <>Key {PRODUCT_LABEL[product]}: chỉ kích hoạt trên <b>1 máy</b>, máy đầu tiên được gắn cố định — sang máy khác phải mua key mới. Chỉ Super Admin gỡ gắn máy được (vd khách cài lại Windows).</>
+            ? <>Key {PRODUCT_LABEL[product]}: chỉ kích hoạt trên <b>1 máy</b>, máy đầu tiên được gắn cố định — sang máy khác phải mua key mới. Chỉ Super Admin gỡ gắn máy được (vd khách cài lại Windows / đổi điện thoại).
+              {product !== 'zalo' && <> Key máy tính chỉ dùng trên máy tính, key điện thoại chỉ dùng trong app điện thoại — <b>không dùng lẫn</b>.</>}</>
             : <>Key Zalo: gói Basic / Đồng / Bạc / Vàng, tối đa 3 máy — khách đăng xuất trong tool để chuyển máy.</>}
         </div>
         <div className="row">

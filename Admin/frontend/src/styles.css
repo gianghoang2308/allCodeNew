@@ -104,14 +104,18 @@ code.key:hover { background: #dfe7fa; }
 .plan-gold { background: #fdf3d8; color: #9a6b00; }
 .prod-zalo { background: #e3f0ff; color: #0b5cad; }
 .prod-sms { background: #e4f7ec; color: #17733f; }
+.prod-sms_mobile { background: #fff4e0; color: #9a5b00; }
 .prod-email { background: #fdecef; color: #a3253f; }
+.prod-email_mobile { background: #f3e8ff; color: #6b21a8; }
 .tool-tabs { display: flex; gap: 4px; border-bottom: 2px solid #e3e7ee; margin-bottom: 16px; }
 .tool-tab { font: inherit; font-size: 15px; font-weight: 600; border: 0; background: none; padding: 10px 22px; cursor: pointer;
   color: var(--muted); border-bottom: 3px solid transparent; margin-bottom: -2px; border-radius: 8px 8px 0 0; display: flex; align-items: center; gap: 8px; }
 .tool-tab:hover { background: #f3f5f9; }
 .tool-tab.active.tool-zalo { color: #0b5cad; border-bottom-color: #0b5cad; background: #e3f0ff; }
 .tool-tab.active.tool-sms { color: #17733f; border-bottom-color: #17733f; background: #e4f7ec; }
+.tool-tab.active.tool-sms_mobile { color: #9a5b00; border-bottom-color: #9a5b00; background: #fff4e0; }
 .tool-tab.active.tool-email { color: #a3253f; border-bottom-color: #a3253f; background: #fdecef; }
+.tool-tab.active.tool-email_mobile { color: #6b21a8; border-bottom-color: #6b21a8; background: #f3e8ff; }
 .tool-count { font-size: 12px; background: #fff; border: 1px solid #dde2ea; border-radius: 10px; padding: 0 8px; color: var(--muted); }
 .plan-vip { background: #f1e6fd; color: #7a2fc7; } /* badge Super Admin */
 .st-active { background: #e7f6ee; color: var(--green); }

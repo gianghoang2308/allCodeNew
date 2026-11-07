@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 PlanName = Literal["basic", "bronze", "silver", "gold"]
-ProductName = Literal["zalo", "sms", "email"]
+ProductName = Literal["zalo", "sms", "sms_mobile", "email", "email_mobile"]
 DurationDays = Literal[30, 90, 180, 365]
 # Cot INET tra ve ipaddress.IPv4Address -> doi sang chuoi
 IpStr = Annotated[str | None, BeforeValidator(lambda v: None if v is None else str(v))]

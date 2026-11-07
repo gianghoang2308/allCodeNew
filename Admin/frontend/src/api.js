@@ -42,14 +42,17 @@ export const api = {
   },
 }
 
-// zalo: nhieu goi, toi da 3 may (dang xuat nha slot) | sms, email: 1 may co dinh, sang may khac phai mua key moi
+// zalo: nhieu goi, toi da 3 may (dang xuat nha slot) | sms (may tinh), sms_mobile (dien thoai), email: 1 may co dinh
+// key may tinh va key dien thoai (sms/sms_mobile, email/email_mobile) khong dung lan cho nhau
 export const PRODUCTS = [
   ['zalo', 'Zalo'],
-  ['sms', 'SMS'],
-  ['email', 'Email'],
+  ['sms', 'SMS máy tính'],
+  ['sms_mobile', 'SMS điện thoại'],
+  ['email', 'Email máy tính'],
+  ['email_mobile', 'Email điện thoại'],
 ]
 export const PRODUCT_LABEL = Object.fromEntries(PRODUCTS)
-export const isSingleMachine = (product) => product === 'sms' || product === 'email'
+export const isSingleMachine = (product) => ['sms', 'sms_mobile', 'email', 'email_mobile'].includes(product)
 
 export const PLAN_LABEL = { basic: 'Basic', bronze: 'Đồng', silver: 'Bạc', gold: 'Vàng', standard: '1 máy' }
 

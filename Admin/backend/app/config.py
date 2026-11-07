@@ -54,8 +54,9 @@ CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5
 MAX_MACHINES_PER_KEY = int(os.getenv("MAX_MACHINES_PER_KEY", "3"))
 
 # San pham: zalo (nhieu goi, toi da MAX_MACHINES_PER_KEY may) | sms, email (goi standard, 1 may co dinh)
-PRODUCTS = {"zalo": "Zalo", "sms": "SMS", "email": "Email"}
-SINGLE_MACHINE_PRODUCTS = {"sms", "email"}
+PRODUCTS = {"zalo": "Zalo", "sms": "SMS máy tính", "sms_mobile": "SMS điện thoại",
+            "email": "Email máy tính", "email_mobile": "Email điện thoại"}
+SINGLE_MACHINE_PRODUCTS = {"sms", "sms_mobile", "email", "email_mobile"}
 SINGLE_MACHINE_PLAN = "standard"
 
 # Goi ban quyen -> so tai khoan Zalo toi da

@@ -21,15 +21,19 @@ Sửa trong `backend/app/config.py` → `PLANS`.
 | Sản phẩm | Gói | Số máy | Chuyển máy |
 |----------|-----|--------|-----------|
 | `zalo`   | basic / bronze / silver / gold | tối đa 3 | Đăng xuất trong tool để nhả slot; admin gỡ máy được |
-| `sms`    | `standard` | **1** | **Không** — máy kích hoạt đầu tiên được gắn cố định (`bound_machine_id`), máy khác phải mua key mới |
-| `email`  | `standard` | **1** | như SMS |
+| `sms`    | `standard` | **1 máy tính** | **Không** — máy kích hoạt đầu tiên được gắn cố định (`bound_machine_id`), máy khác phải mua key mới |
+| `sms_mobile` | `standard` | **1 điện thoại** | như `sms`, nhưng chỉ dùng trong app Android (mã máy tiền tố `m:`) |
+| `email`  | `standard` | **1 máy tính** | như `sms` |
+| `email_mobile` | `standard` | **1 điện thoại** | như `sms_mobile`, dùng trong app Email Android |
 
-- Key của sản phẩm nào chỉ dùng cho tool đó (RPC trả `WRONG_PRODUCT`).
+- Key của sản phẩm nào chỉ dùng cho tool đó (RPC trả `WRONG_PRODUCT`). Key máy tính (`sms`, `email`) và key điện thoại (`sms_mobile`, `email_mobile`) **không dùng lẫn**: server còn kiểm tra mã máy, mã `m:` chỉ hợp lệ với key điện thoại.
 - Tool Zalo vẫn gọi `activate_license` / `verify_license` / `deactivate_device` như cũ (chỉ nhận key Zalo).
 - Tool SMS / Email gọi `activate_product_license(p_product, ...)` / `verify_product_license(p_product, ...)`;
   `deactivate_device` không nhả slot key SMS/Email.
 - Gỡ gắn máy key SMS/Email (vd khách cài lại Windows): **chỉ Super Admin** (nút ✕ cạnh máy / *Gỡ gắn máy*).
 - Migration: `supabase/migrations/20261101100000_license_products.sql`; chạy thử không lưu: `supabase/test_products_dryrun.py`.
+- Key SMS điện thoại: `supabase/migrations/20261107090000_sms_mobile_product.sql`; chạy thử không lưu: `supabase/test_sms_mobile_dryrun.py`.
+- Key Email điện thoại: `supabase/migrations/20261107120000_email_mobile_product.sql`; chạy thử không lưu: `supabase/test_email_mobile_dryrun.py`.
 
 Key dạng `XXXX-XXXX-XXXX-XXXX` (16 ký tự lấy từ UUID4), lưu ở bảng `licenses`.
 
