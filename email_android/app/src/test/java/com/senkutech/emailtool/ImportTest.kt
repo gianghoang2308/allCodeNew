@@ -1,0 +1,89 @@
+package com.senkutech.emailtool
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.time.LocalDate
+
+/** Chạy: EMAIL_TEST_XLSX=đường_dẫn_file.xlsx ./gradlew testDebugUnitTest */
+class ImportTest {
+    @Test
+    fun importRealFile() {
+        val path = System.getenv("EMAIL_TEST_XLSX") ?: return
+        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        val table = File(path).inputStream().use { Xlsx.read(it) }
+        val r = AppState.importTable(File(path).name, table)
+        val out = StringBuilder("RESULT $r\nCHIPS ${AppState.chips.value}\n")
+        AppState.rows.value.forEach { out.append("${it.email} | ${it.days} | ${it.due} | ${it.amount} | ${it.template} | ${it.subject} | ${it.error}\n") }
+        File(System.getenv("EMAIL_TEST_OUT") ?: "build/import_test.txt").writeText(out.toString())
+    }
+
+    @Test
+    fun writeThenRead() {
+        val bos = ByteArrayOutputStream()
+        Xlsx.write(bos, listOf("Email", "Tên"), listOf(listOf("a@b.vn", "Nguyễn <A> & B")))
+        val back = Xlsx.read(ByteArrayInputStream(bos.toByteArray()))
+        assertEquals(listOf(listOf("Email", "Tên"), listOf("a@b.vn", "Nguyễn <A> & B")), back)
+    }
+
+    @Test
+    fun importRules() {
+        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        val r = AppState.importTable("t.xlsx", listOf(
+            listOf("Họ và tên", "Mã hợp đồng", "Số ngày quá hạn", "Số tiền thanh toán", "T24_EMAIL", "Nội dung", "Trạng thái", "Địa chỉ"),
+            listOf("A", "HD1", "5", "2000000", "A@X.VN", "", "Đã gửi", "Hà Nội"),
+            listOf("B", "HD2", "45", "1000", "b@x.vn", "", "", "HCM"),
+            listOf("C", "HD3", "", "1000", "c@x.vn", "Đến hạn thanh toán", "", ""),
+            listOf("D", "HD4", "", "1000", "d@x.vn", "Xin chào {hoten}, {Địa chỉ}", "", "Huế"),
+            listOf("E", "HD5", "3", "1000", "khong-phai-email", "", "", ""),
+        ))
+        val rows = AppState.rows.value
+        assertEquals(5, r.count)
+        assertEquals("a@x.vn", rows[0].email)
+        assertEquals(listOf(false, true, true, true, true), rows.map { it.selected })
+        assertEquals(listOf("Đã gửi", "Chưa gửi", "Chưa gửi", "Chưa gửi", "Chưa gửi"), rows.map { Status.label(it.status) })
+        assertEquals("VPB - Quá hạn 1-10 ngày (tự động)", rows[0].template)
+        assertEquals("VPB - Quá hạn ảnh hưởng tín dụng (tự động)", rows[1].template)
+        assertEquals("Đến hạn thanh toán", rows[2].template)
+        assertEquals(Tpl.CUSTOM_NAME, rows[3].template)
+        assertEquals("Xin chào D, Huế", rows[3].body)
+        assertEquals("Thông báo thanh toán hợp đồng HD4", rows[3].subject)
+        assertTrue(rows[0].body.contains("2.000.000"))
+        assertEquals("", rows[1].error)
+        assertTrue(rows[4].error.contains("Email không hợp lệ"))
+        assertTrue(AppState.chips.value.any { it.first == "Địa chỉ" })
+        assertTrue(AppState.chips.value.none { it.first.contains("Trạng", ignoreCase = true) })
+        assertEquals("Đã gửi", AppState.exportRows().second[0].last())
+    }
+
+    @Test
+    fun missingEmailColumn() {
+        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        val e = runCatching { AppState.importTable("t.xlsx", listOf(listOf("Họ và tên", "SĐT"), listOf("A", "0901"))) }.exceptionOrNull()
+        assertTrue(e?.message.orEmpty().contains("Email"))
+    }
+
+    @Test
+    fun templates() {
+        assertEquals(25, Tpl.DEFAULT_TEMPLATES.size)
+        assertEquals("Quá hạn kéo dài", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES.filter { !it.name.startsWith("VPB") }, 60)?.name)
+        assertEquals(10, Tpl.daysOverdue("", "01/11/2026", LocalDate.of(2026, 11, 11)))
+        assertEquals(-2, Tpl.daysOverdue("-2", "", LocalDate.of(2026, 11, 11)))
+        val t = EmailTemplate("x", "Tiêu đề {hoten}", "Dòng 1\nDòng 2\n\n<b>{hoten}</b>")
+        val resolve: (String) -> String? = { if (it == "hoten") "A & B\nC" else null }
+        assertEquals("Tiêu đề A & B C", Tpl.renderSubject(t, resolve))
+        val html = Tpl.textToHtml(Tpl.fill(t.text, resolve))
+        assertTrue(html.contains("Dòng 1<br>Dòng 2"))
+        assertTrue(html.contains("&lt;b&gt;A &amp; B<br>C&lt;/b&gt;"))
+        assertEquals("Xin chào A", Tpl.fill("Xin chào {{ hoten }}") { if (it == "hoten") "A" else null })
+        assertTrue(Tpl.isEmail("a.b@c.vn"))
+        assertFalse(Tpl.isEmail("a@b"))
+        val legacy = EmailTemplate("h", "s", "<p>Chào {hoten}</p><p>OK</p>", html = true)
+        assertEquals("<p>Chào A &amp; B</p><p>OK</p>", Tpl.renderHtml(legacy) { "A & B" })
+        assertEquals("Chào A & B OK", Tpl.renderPlain(legacy) { "A & B" })
+    }
+}
