@@ -121,6 +121,8 @@ class LicenseClient:
             with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
                 data = json.loads(res.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
+            if e.code >= 500 or e.code == 429:   # máy chủ bảo trì / quá tải: coi như mất mạng tạm thời
+                raise LicenseNetworkError(f"Máy chủ bản quyền đang bận hoặc bảo trì (mã {e.code}). Thử lại sau.")
             raise LicenseError(f"Máy chủ bản quyền báo lỗi (mã {e.code})", f"HTTP_{e.code}")
         except (urllib.error.URLError, TimeoutError, OSError):
             raise LicenseNetworkError("Không kết nối được máy chủ bản quyền. Kiểm tra mạng rồi thử lại.")

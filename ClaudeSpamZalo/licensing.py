@@ -59,6 +59,8 @@ def _call(endpoint: str, key: str, event: str | None = None) -> dict:
         with urllib.request.urlopen(req, timeout=cfg.LICENSE_TIMEOUT) as res:
             data = json.loads(res.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
+        if e.code >= 500 or e.code == 429:   # máy chủ bảo trì / quá tải: coi như mất mạng tạm thời
+            raise LicenseNetworkError(f"Máy chủ bản quyền đang bận hoặc bảo trì (mã {e.code})")
         raise LicenseError(f"Máy chủ bản quyền báo lỗi (mã {e.code})")
     except (urllib.error.URLError, TimeoutError, OSError):
         raise LicenseNetworkError("Không kết nối được máy chủ bản quyền")

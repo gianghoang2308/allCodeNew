@@ -24,14 +24,16 @@ object Status {
     const val NOT_DONE = "Chưa gửi"
     private val DONE_MARKS = setOf("đã gửi", "da gui", "đã nhận", "thành công", "thanh cong")
 
-    /** Trạng thái hiện cho người dùng / ghi ra Excel: Đã gửi / Đang gửi / Chưa gửi. */
+    /** Trạng thái hiện cho người dùng / ghi ra Excel: Đã gửi / Đang gửi / Chưa xác nhận / Chưa gửi. */
     fun label(s: String) = when (s) {
         in SUCCESS -> DONE
         SENDING -> SENDING
+        UNCONFIRMED -> UNCONFIRMED
         else -> NOT_DONE
     }
 
     fun isDoneMark(s: String) = Tpl.norm(s) in DONE_MARKS
+    fun isUnconfirmedMark(s: String) = Tpl.norm(s) == Tpl.norm(UNCONFIRMED)
 }
 
 /** 1 dòng khách trong file Excel. id = số dòng trong Excel. */
@@ -142,12 +144,14 @@ object AppState {
                 template = "Excel"
             }
             val done = Status.isDoneMark(cell(statusCol))   // file kết quả lần trước: đã gửi thì không gửi lại
+            val unsure = Status.isUnconfirmedMark(cell(statusCol))   // có thể khách đã nhận: bỏ tích, kiểm tra trước
             result += check(Customer(
                 id = r + 1, phone = phone, name = fields["hoten"].orEmpty(), case = fields["mahd"].orEmpty(),
                 due = fields["han"].orEmpty(), amount = fields["sotien"].orEmpty(), days = fields["songay"].orEmpty(),
                 email = fields["email"].orEmpty(), fields = fields, message = message, template = template,
-                selected = !done, status = if (done) Status.SENT else Status.WAITING,
-                detail = if (done) "Đã gửi (theo file Excel)" else "",
+                selected = !done && !unsure,
+                status = if (done) Status.SENT else if (unsure) Status.UNCONFIRMED else Status.WAITING,
+                detail = if (done) "Đã gửi (theo file Excel)" else if (unsure) "Theo file Excel: kiểm tra app Tin nhắn trước khi gửi lại" else "",
             ))
         }
         rows.value = result
@@ -233,6 +237,9 @@ object AppState {
 
     /** Còn tin chưa có kết quả gửi (đã gửi / thất bại). */
     fun hasPendingSent() = tracks.values.any { it.sent + it.failed < it.parts }
+
+    /** Gửi thất bại ngay khi gọi SmsManager: bỏ theo dõi để không chờ / không đổi thành "Chưa xác nhận". */
+    fun untrack(id: Int) { tracks.remove(id) }
 
     fun track(id: Int, seq: Long, parts: Int) {
         tracks[id] = Track(seq, parts)

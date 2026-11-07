@@ -32,12 +32,13 @@ App gửi SMS hàng loạt chạy trực tiếp trên điện thoại Android. A
 - **Xuất Excel kết quả** ghi lại đúng 8 cột trên (Nội dung đã thay biến) + cột Trạng thái ở cuối.
 
 ## Trạng thái tin
-- Cột Trạng thái (trên app và trong file Excel xuất ra) chỉ có **Đã gửi** hoặc **Chưa gửi**. Trong lúc gửi thì hiện **Đang gửi**.
+- Cột Trạng thái (trên app và trong file Excel xuất ra): **Đã gửi**, **Chưa gửi** hoặc **Chưa xác nhận**. Trong lúc gửi thì hiện **Đang gửi**.
+- Tin đã gửi được tự **bỏ tích**: bấm Gửi lần nữa chỉ gửi các dòng còn tích (gửi lỗi / chưa tới lượt).
 - Tin chưa gửi được thì dưới tên khách có dòng **Lý do** màu đỏ:
   - lỗi gửi (hết tiền, không có sóng...)
   - nhà mạng báo tin không tới máy khách
-  - **Chưa xác nhận**: điện thoại chưa báo kết quả. Hãy xem trong app Tin nhắn trước khi gửi lại.
-- Import lại file kết quả: khách có Trạng thái *Đã gửi* tự bỏ tích, nên không bị gửi lần 2.
+- **Chưa xác nhận**: điện thoại chưa báo kết quả (có thể khách đã nhận). App bỏ tích, hãy xem trong app Tin nhắn trước khi tích gửi lại.
+- Import lại file kết quả: khách có Trạng thái *Đã gửi* hoặc *Chưa xác nhận* tự bỏ tích, nên không bị gửi lần 2.
 
 Gửi nhiều tin liên tục thì Android có thể hỏi "cho phép gửi nhiều tin nhắn": chọn **Luôn cho phép**. Nên để giãn cách ≥ 30 giây/tin, nhà mạng dễ khóa SIM nếu gửi dồn dập.
 

@@ -83,8 +83,14 @@ class LicenseClient(context: Context) {
      * Tiền tố "m:" để server biết đây là điện thoại: chỉ key điện thoại (sms_mobile, email_mobile) nhận mã này.
      */
     @SuppressLint("HardwareIds")
-    val machineId: String = "m:" + sha256("android|" + (Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: Build.MODEL))
-        .take(32).uppercase()
+    val machineId: String = "m:" + sha256("android|" + deviceSeed(context)).take(32).uppercase()
+
+    /** ANDROID_ID; máy không có thì dùng mã ngẫu nhiên tạo 1 lần (không dùng tên đời máy vì nhiều máy trùng nhau). */
+    @SuppressLint("HardwareIds")
+    private fun deviceSeed(context: Context): String =
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)?.takeIf { it.isNotBlank() }
+            ?: prefs.getString("install_id", null)
+            ?: ("install:" + java.util.UUID.randomUUID()).also { prefs.edit().putString("install_id", it).apply() }
 
     private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
@@ -100,6 +106,8 @@ class LicenseClient(context: Context) {
             conn.setRequestProperty("apikey", SUPABASE_KEY)
             conn.outputStream.use { it.write(params.toString().toByteArray()) }
             val code = conn.responseCode
+            if (code >= 500 || code == 429)   // máy chủ bảo trì / quá tải: coi như mất mạng tạm thời (dùng tiếp 72h)
+                throw LicenseNetworkException("Máy chủ bản quyền đang bận hoặc bảo trì (mã $code). Thử lại sau.")
             if (code !in 200..299) throw LicenseException("Máy chủ bản quyền báo lỗi (mã $code)", "HTTP_$code")
             data = JSONObject(conn.inputStream.bufferedReader().readText())
         } catch (e: LicenseException) {

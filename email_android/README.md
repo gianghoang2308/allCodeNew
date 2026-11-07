@@ -26,7 +26,7 @@ App gửi email hàng loạt chạy trực tiếp trên điện thoại Android,
 - Gửi lỗi thì dưới tên khách có dòng **Lý do** (Gmail từ chối địa chỉ, mất mạng...), dòng vẫn được tích để gửi lại.
 - **Chưa xác nhận**: mất kết nối đúng lúc Gmail đang nhận email, có thể khách đã nhận. App bỏ tích, hãy xem mục *Đã gửi* trong Gmail trước khi tích gửi lại.
 - Sai Gmail / Mật khẩu ứng dụng, Gmail báo hết hạn mức trong ngày (~500 email/ngày với Gmail cá nhân) hoặc mất mạng 2 lần liền: app dừng cả lượt và báo lý do.
-- Import lại file kết quả: khách có Trạng thái *Đã gửi* tự bỏ tích.
+- Import lại file kết quả: khách có Trạng thái *Đã gửi* hoặc *Chưa xác nhận* tự bỏ tích.
 
 ## Build APK (Windows)
 Công cụ ở `D:\Programs`: `jdk-17.0.21+9`, `android-sdk`, `gradle-8.10.2`.

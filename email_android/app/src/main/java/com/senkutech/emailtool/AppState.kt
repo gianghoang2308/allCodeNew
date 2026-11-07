@@ -29,6 +29,7 @@ object Status {
     }
 
     fun isDoneMark(s: String) = Tpl.norm(s) in DONE_MARKS
+    fun isUnconfirmedMark(s: String) = Tpl.norm(s) == Tpl.norm(UNCONFIRMED)
 }
 
 /** 1 dòng khách trong file Excel. id = số dòng trong Excel. */
@@ -136,12 +137,14 @@ object AppState {
                 Tpl.autoTemplate(tpls, Tpl.daysOverdue(fields["songay"], fields["han"]))?.also { label = it.name + " (tự động)" }
             }
             val done = Status.isDoneMark(cell(statusCol))   // file kết quả lần trước: đã gửi thì không gửi lại
+            val unsure = Status.isUnconfirmedMark(cell(statusCol))   // có thể khách đã nhận: bỏ tích, kiểm tra trước
             result += check(Customer(
                 id = r + 1, email = fields["email"].orEmpty(), name = fields["hoten"].orEmpty(), case = fields["mahd"].orEmpty(),
                 due = fields["han"].orEmpty(), amount = fields["sotien"].orEmpty(), days = fields["songay"].orEmpty(),
                 phone = fields["sdt"].orEmpty(), fields = fields, tpl = tpl, template = label,
-                selected = !done, status = if (done) Status.SENT else Status.WAITING,
-                detail = if (done) "Đã gửi (theo file Excel)" else "",
+                selected = !done && !unsure,
+                status = if (done) Status.SENT else if (unsure) Status.UNCONFIRMED else Status.WAITING,
+                detail = if (done) "Đã gửi (theo file Excel)" else if (unsure) "Theo file Excel: xem mục Đã gửi trong Gmail trước khi gửi lại" else "",
             ))
         }
         rows.value = result

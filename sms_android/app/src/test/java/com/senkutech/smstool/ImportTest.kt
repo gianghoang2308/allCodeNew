@@ -33,7 +33,7 @@ class ImportTest {
         assertEquals("Đã gửi", Status.label(Status.DELIVERED))
         assertEquals("Đã gửi", Status.label(Status.SENT))
         assertEquals("Chưa gửi", Status.label(Status.FAILED))
-        assertEquals("Chưa gửi", Status.label(Status.UNCONFIRMED))
+        assertEquals("Chưa xác nhận", Status.label(Status.UNCONFIRMED))
         assertEquals("Chưa gửi", Status.label(Status.WAITING))
         AppState.templates.value = Tpl.DEFAULT_TEMPLATES
         AppState.importTable("t.xlsx", listOf(
@@ -41,10 +41,12 @@ class ImportTest {
             listOf("A", "HD1", "5", "1000", "0901234567", "Đã gửi"),
             listOf("B", "HD2", "5", "1000", "0901234568", "Thành công"),
             listOf("C", "HD3", "5", "1000", "0901234569", ""),
+            listOf("D", "HD4", "5", "1000", "0901234570", "Chưa xác nhận"),
         ))
         val r = AppState.rows.value
-        assertEquals(listOf("Đã gửi", "Đã gửi", "Chưa gửi"), r.map { Status.label(it.status) })
-        assertEquals(listOf(false, false, true), r.map { it.selected })
+        assertEquals(listOf("Đã gửi", "Đã gửi", "Chưa gửi", "Chưa xác nhận"), r.map { Status.label(it.status) })
+        assertEquals(listOf(false, false, true, false), r.map { it.selected })
+        assertEquals("Chưa xác nhận", AppState.exportRows().second[3].last())
         assertEquals("Đã gửi", AppState.exportRows().second[0].last())
         assertTrue(AppState.chips.value.none { it.first.contains("Trạng", ignoreCase = true) })
     }

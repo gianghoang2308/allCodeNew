@@ -395,13 +395,15 @@ fun MainScreen(
     }
     confirm?.let { chosen ->
         val parts = chosen.sumOf { Tpl.smsInfo(it.rendered).parts }
+        // SIM đã chọn bị tháo / đổi -> dùng SIM mặc định, đúng như màn hình đang hiện
+        val sendSim = if (sims.any { it.id == simId }) simId else -1
         val delay = AppState.delaySeconds
         AlertDialog(
             onDismissRequest = { confirm = null },
             title = { Text("Xác nhận gửi") },
             text = {
                 Text("Gửi ${chosen.size} SMS (tổng $parts tin, tính phí theo nhà mạng)\n" +
-                    "qua ${sims.firstOrNull { it.id == simId }?.label ?: "SIM mặc định"}, giãn cách $delay giây/tin.\n" +
+                    "qua ${sims.firstOrNull { it.id == sendSim }?.label ?: "SIM mặc định"}, giãn cách $delay giây/tin.\n" +
                     "Thời gian ước tính: ~${(chosen.size - 1).coerceAtLeast(0) * delay / 60} phút.\n\n" +
                     "Nếu Android hỏi “cho phép gửi nhiều tin nhắn”, hãy chọn Luôn cho phép." +
                     (if (Device.batteryOk(ctx)) "" else "\n\n⚠ Máy chưa tắt tối ưu pin cho app: tắt màn hình lâu có thể bị dừng giữa chừng. " +
@@ -411,7 +413,7 @@ fun MainScreen(
                 TextButton(onClick = {
                     confirm = null
                     AppState.finishedSummary.value = null
-                    SendService.start(ctx, chosen.map { it.id }, delay.coerceIn(5, 300), simId)
+                    SendService.start(ctx, chosen.map { it.id }, delay.coerceIn(5, 300), sendSim)
                     Toast.makeText(ctx, "Bắt đầu gửi — có thể tắt màn hình", Toast.LENGTH_SHORT).show()
                 }) { Text("Gửi") }
             },
@@ -429,8 +431,8 @@ fun MainScreen(
         )
     }
     summary?.let {
-        PopupDialog(Popup("Hoàn tất", "$it\n\nTin “Chưa gửi” có ghi lý do dưới từng khách. Nếu lý do là “Chưa xác nhận”, " +
-            "hãy kiểm tra trong app Tin nhắn trước khi gửi lại để khách không nhận 2 lần.")) {
+        PopupDialog(Popup("Hoàn tất", "$it\n\nTin đã gửi được tự bỏ tích: bấm Gửi lần nữa chỉ gửi các dòng còn tích (gửi lỗi / chưa tới lượt). " +
+            "Lý do lỗi ghi dưới từng khách. Tin “Chưa xác nhận”: kiểm tra trong app Tin nhắn trước khi tích gửi lại để khách không nhận 2 lần.")) {
             AppState.finishedSummary.value = null
         }
     }

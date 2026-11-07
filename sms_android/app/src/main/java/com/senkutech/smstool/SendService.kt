@@ -54,14 +54,19 @@ class SendService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val ids = intent?.getIntArrayExtra("ids")
-        if (ids == null || AppState.sending.value) {
-            if (!AppState.sending.value) stopSelf()
-            return START_NOT_STICKY
-        }
         AppState.init(this)
         createChannel()
-        ServiceCompat.startForeground(this, NOTIF_ID, notification(0, ids.size),
+        // startForegroundService bắt buộc gọi startForeground mỗi lần, kể cả khi thoát sớm (không thì Android đóng app)
+        val (done, total) = if (ids != null && !AppState.sending.value) 0 to ids.size else AppState.progress.value
+        ServiceCompat.startForeground(this, NOTIF_ID, notification(done, total),
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
+        if (ids == null || AppState.sending.value) {   // đang gửi lượt khác / lệnh lỗi: bỏ qua
+            if (!AppState.sending.value) {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return START_NOT_STICKY
+        }
         AppState.sending.value = true
         AppState.progress.value = 0 to ids.size
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
@@ -80,6 +85,7 @@ class SendService : Service() {
             try {
                 send(sms, c)
             } catch (e: Exception) {
+                AppState.untrack(id)
                 AppState.update(id) { it.copy(status = Status.FAILED, detail = e.message ?: e.toString(), selected = true) }
                 AppState.log(c, Status.FAILED, e.message ?: e.toString())
             }
@@ -92,7 +98,8 @@ class SendService : Service() {
         while (AppState.hasPendingSent() && waited < FINAL_WAIT_MS) { delay(1000); waited += 1000 }
         AppState.markUnconfirmed()
 
-        val counts = AppState.rows.value.filter { it.id in ids.toSet() }.groupingBy { Status.label(it.status) }.eachCount()
+        val idSet = ids.toSet()
+        val counts = AppState.rows.value.filter { it.id in idSet }.groupingBy { Status.label(it.status) }.eachCount()
         val summary = counts.entries.sortedByDescending { it.value }.joinToString(", ") { "${it.key}: ${it.value}" }
         AppState.finishedSummary.value = (if (stopRequested) "Đã dừng giữa chừng.\n" else "") + summary
         AppState.sending.value = false

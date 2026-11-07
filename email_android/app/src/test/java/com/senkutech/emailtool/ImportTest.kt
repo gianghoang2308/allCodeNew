@@ -40,12 +40,14 @@ class ImportTest {
             listOf("C", "HD3", "", "1000", "c@x.vn", "Đến hạn thanh toán", "", ""),
             listOf("D", "HD4", "", "1000", "d@x.vn", "Xin chào {hoten}, {Địa chỉ}", "", "Huế"),
             listOf("E", "HD5", "3", "1000", "khong-phai-email", "", "", ""),
+            listOf("F", "HD6", "3", "1000", "f@x.vn", "", "Chưa xác nhận", ""),
         ))
         val rows = AppState.rows.value
-        assertEquals(5, r.count)
+        assertEquals(6, r.count)
         assertEquals("a@x.vn", rows[0].email)
-        assertEquals(listOf(false, true, true, true, true), rows.map { it.selected })
-        assertEquals(listOf("Đã gửi", "Chưa gửi", "Chưa gửi", "Chưa gửi", "Chưa gửi"), rows.map { Status.label(it.status) })
+        assertEquals(listOf(false, true, true, true, true, false), rows.map { it.selected })
+        assertEquals(listOf("Đã gửi", "Chưa gửi", "Chưa gửi", "Chưa gửi", "Chưa gửi", "Chưa xác nhận"), rows.map { Status.label(it.status) })
+        assertEquals("Chưa xác nhận", AppState.exportRows().second[5].last())
         assertEquals("VPB - Quá hạn 1-10 ngày (tự động)", rows[0].template)
         assertEquals("VPB - Quá hạn ảnh hưởng tín dụng (tự động)", rows[1].template)
         assertEquals("Đến hạn thanh toán", rows[2].template)
