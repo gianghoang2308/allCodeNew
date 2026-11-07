@@ -1,9 +1,19 @@
 """Cấu hình chung. Khi Zalo đổi giao diện, chỉ cần sửa các SEL_* ở đây."""
 import logging
 import os
+import sys
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
+# Ban dong goi PyInstaller (.exe): du lieu (tai khoan, profile, mau, log) nam canh file .exe
+FROZEN = getattr(sys, "frozen", False)
+BASE_DIR = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parent
+# Trinh duyet: chay tu ma nguon -> Chromium cua Playwright (playwright install chromium).
+# Ban .exe -> Chromium dong goi kem (thu muc ms-playwright canh .exe) neu co, khong thi dung Microsoft Edge
+# co san tren moi may Windows 10/11 (khach khong phai cai them gi).
+BUNDLED_BROWSERS = BASE_DIR / "ms-playwright"
+if FROZEN and BUNDLED_BROWSERS.is_dir():
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(BUNDLED_BROWSERS)
+BROWSER_CHANNEL = "msedge" if FROZEN and not BUNDLED_BROWSERS.is_dir() else None
 PROFILE_DIR = str(BASE_DIR / "zalo_profile")   # profile mặc định (tài khoản 1)
 PROFILES_SUBDIR = "zalo_profiles"               # profile của các tài khoản thêm sau
 ACCOUNTS_FILE = BASE_DIR / "accounts.json"     # danh sách tài khoản (tên tab -> thư mục profile)
@@ -39,7 +49,7 @@ LOGIN_TIMEOUT_MS = 600_000  # Tăng lên 10 phút để bạn có thời gian qu
 # ---- Trạng thái ----
 STATUS_PENDING = "Chưa gửi"
 STATUS_SENDING = "Đang gửi..."
-STATUS_OK = "Thành công"
+STATUS_OK = "Đã gửi"
 STATUS_NOT_FOUND = "Không tìm thấy"
 STATUS_INVALID = "SĐT không hợp lệ"
 STATUS_ERROR = "Lỗi"

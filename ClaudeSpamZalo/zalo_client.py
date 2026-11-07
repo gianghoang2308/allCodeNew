@@ -37,6 +37,7 @@ class ZaloClient:
         self._ctx = self._pw.chromium.launch_persistent_context(
             user_data_dir=self.profile_dir,
             headless=headless,
+            channel=cfg.BROWSER_CHANNEL,
             viewport={"width": 1280, "height": 800},
             args=["--disable-blink-features=AutomationControlled"],
         )

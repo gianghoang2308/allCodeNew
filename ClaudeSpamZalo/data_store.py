@@ -3,7 +3,7 @@ import logging
 import os
 import re
 import tempfile
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -37,8 +37,10 @@ def format_date(value: str) -> str:
 
 def format_money(value: str) -> str:
     """"2000000" / "2000000.0" -> "2.000.000". Ô đã có chữ/định dạng sẵn thì giữ nguyên."""
-    digits = re.sub(r'\.0+$', '', value)
-    return f"{int(digits):,}".replace(",", ".") if digits.isdigit() else value
+    t = value.strip()   # 528.97 -> 529; ô đã định dạng sẵn (2.000.000) giữ nguyên
+    if re.fullmatch(r'\d+(\.\d{1,2}|\.\d{4,}|\.0+)?', t):
+        return f"{round(float(t)):,}".replace(",", ".")
+    return value
 
 def _norm(header) -> str:
     return " ".join(str(header).lower().split())
@@ -48,22 +50,26 @@ APP_COLUMNS = {'trangthai': 'Trạng thái', 'thongbao': 'Thông báo'}
 
 # Trường dữ liệu -> các tên cột Excel chấp nhận (đã viết thường)
 FIELD_ALIASES = {
-    'sdt': ['sdt', 'sđt', 'số điện thoại', 'điện thoại', 'phone'],
-    'hoten': ['hoten', 'họ tên', 'họ tên khách hàng', 'họ và tên', 'tên khách hàng', 'khách hàng', 'tên'],
-    'mahd': ['mahd', 'mã hợp đồng', 'mã hđ', 'số hợp đồng', 'hợp đồng'],
-    'han': ['han', 'hạn thanh toán', 'hạn', 'ngày đến hạn', 'ngày thanh toán'],
-    'sotien': ['sotien', 'số tiền', 'số tiền thanh toán', 'số tiền cần thanh toán', 'tiền'],
+    'sdt': ['sdt', 't24_mobile', 'mobile', 'sđt', 'số điện thoại', 'điện thoại', 'phone'],
+    'hoten': ['hoten', 'tên khách', 'họ tên', 'họ tên khách hàng', 'họ và tên', 'tên khách hàng', 'khách hàng', 'tên'],
+    'mahd': ['mahd', 'thông tin khoản vay', 'số khoản vay', 'mã hợp đồng', 'mã hđ', 'số hợp đồng', 'hợp đồng'],
+    'han': ['han', 'hanthanhtoan', 'hạn thanh toán', 'hạn', 'ngày đến hạn', 'ngày thanh toán'],
+    'sotien': ['sotien', 'od', 'số tiền', 'số tiền thanh toán', 'số tiền cần thanh toán', 'tiền'],
     'noidung': ['noidung', 'nội dung', 'message', 'tin nhắn'],
+    'songay': ['songay', 'dpd ld', 'dpd_ld', 'số ngày quá hạn', 'số ngày quá hạ', 'so ngay qua han', 'dpd', 'số ngày'],
 }
-FORMATTERS = {'sdt': normalize_phone, 'han': format_date, 'sotien': format_money}
+FORMATTERS = {'sdt': normalize_phone, 'han': format_date, 'sotien': format_money,
+              'songay': lambda v: re.sub(r'\.0+$', '', v)}
+# Cột chỉ để đánh số, không thành nút chèn biến
+IGNORED_COLUMNS = {'stt', 'tt'}
 
 # Biến dùng được trong nội dung tin nhắn, ví dụ "Kính gửi {hoten}" -> nhãn hiện trên nút chèn
 PLACEHOLDER_LABELS = {'hoten': 'Tên khách', 'mahd': 'Số hợp đồng', 'han': 'Hạn thanh toán',
-                      'sotien': 'Số tiền', 'sdt': 'SĐT'}
+                      'sotien': 'Số tiền', 'songay': 'Số ngày quá hạn', 'sdt': 'SĐT'}
 PLACEHOLDERS = list(PLACEHOLDER_LABELS)
 # Dữ liệu giả để xem trước mẫu khi chưa import Excel
 SAMPLE_VALUES = {'hoten': 'Nguyễn Văn A', 'mahd': 'HD000123', 'han': '20/11/2026',
-                 'sotien': '2.000.000', 'sdt': '0901234567'}
+                 'sotien': '2.000.000', 'songay': '15', 'sdt': '0901234567'}
 
 
 # {bất kỳ tên cột Excel nào}, ví dụ {hoten}, {Họ tên khách hàng}, {địa chỉ}
@@ -81,6 +87,44 @@ def field_for(name: str) -> str | None:
 def sample_value(name: str) -> str | None:
     field = field_for(name)
     return SAMPLE_VALUES[field] if field else None
+
+
+def days_overdue(songay: str, han: str, today: date | None = None) -> int | None:
+    """Số ngày quá hạn: lấy cột songay; không có thì (hôm nay - hạn thanh toán). None nếu không tính được."""
+    m = re.fullmatch(r'\s*(-?\d+)(?:[.,]0+)?\s*', str(songay or ''))
+    if m:
+        return int(m.group(1))
+    text = str(han or '').strip()
+    due = None
+    if re.fullmatch(r'\d{5}(?:\.0+)?', text):   # số serial ngày của Excel
+        due = date(1899, 12, 30) + timedelta(days=int(float(text)))
+    else:
+        for fmt in ('%d/%m/%Y', '%d-%m-%Y', '%Y-%m-%d', '%d/%m/%y'):
+            try:
+                due = datetime.strptime(text[:10], fmt).date()
+                break
+            except ValueError:
+                pass
+    return None if due is None else ((today or date.today()) - due).days
+
+
+def find_template(name: str, templates: list[dict]) -> dict | None:
+    n = _norm(name or '')
+    return next((t for t in templates if _norm(t.get('name', '')) == n), None) if n else None
+
+
+def template_for_days(days: int | None, templates: list[dict]) -> dict | None:
+    """Quy tắc tự chọn mẫu theo số ngày quá hạn (tên mẫu thứ 2 là tên mẫu cũ của tool)."""
+    if days is None:
+        return None
+    # Ưu tiên mẫu VPB; chưa có (bị xóa / đổi tên) thì dùng mẫu cũ
+    names = (['VPB - Nhắc trước hạn', 'Nhắc trước hạn', 'Sắp đến hạn'] if days < 0 else
+             ['VPB - Thông báo đến hạn', 'Đến hạn', 'Nhắc thanh toán'] if days == 0 else
+             ['VPB - Quá hạn 1-10 ngày', 'Quá hạn'] if days <= 10 else
+             ['VPB - Cảnh báo quá hạn', 'Quá hạn'] if days <= 30 else
+             ['VPB - Quá hạn ảnh hưởng tín dụng', 'Quá hạn kéo dài'] if days <= 90 else
+             ['VPB - Thông báo cuối', 'Thông báo cuối'])
+    return next((t for t in map(lambda n: find_template(n, templates), names) if t), None)
 
 
 def fill_placeholders(text: str, get) -> str:
@@ -111,9 +155,22 @@ class ContactStore:
                       for field, names in FIELD_ALIASES.items()}
         if 'trangthai' not in self.df.columns:
             self.df['trangthai'] = cfg.STATUS_PENDING
+        else:   # file chuẩn có sẵn cột Trạng thái nhưng ô trống
+            self.df['trangthai'] = self.df['trangthai'].fillna(cfg.STATUS_PENDING)
         if 'thongbao' not in self.df.columns:
             self.df['thongbao'] = ""
         self.loaded = True
+        # File cũ ghi "Thành công" / "Không tìm thấy"...: đổi về Đã gửi / Chưa gửi, lý do chuyển sang cột Thông báo
+        for idx in self.df.index:
+            raw = str(self.df.at[idx, 'trangthai']).strip()
+            if raw not in (cfg.STATUS_OK, cfg.STATUS_PENDING):
+                note = self.df.at[idx, 'thongbao']
+                status = self.status(idx)
+                if status == cfg.STATUS_SENDING:   # đang gửi dở lúc tắt tool -> chưa chắc đã gửi
+                    status, raw = cfg.STATUS_PENDING, "Bị dừng giữa chừng"
+                self.df.at[idx, 'trangthai'] = status
+                if status != cfg.STATUS_OK and raw and (pd.isna(note) or not str(note).strip()):
+                    self.df.at[idx, 'thongbao'] = raw
 
     def __len__(self):
         return len(self.df) if self.loaded else 0
@@ -152,7 +209,7 @@ class ContactStore:
         chips = [(f, PLACEHOLDER_LABELS[f]) for f in PLACEHOLDERS if self._cols.get(f)]
         mapped = set(self._cols.values())
         for col in self.df.columns:
-            if col not in mapped and col not in APP_COLUMNS:
+            if col not in mapped and col not in APP_COLUMNS and col not in IGNORED_COLUMNS:
                 chips.append((self._headers.get(col, col), self._headers.get(col, col)))
         return chips
 
@@ -172,6 +229,21 @@ class ContactStore:
         """Các biến {…} trong nội dung dòng idx mà file không có cột tương ứng."""
         return [m.group(0) for m in PLACEHOLDER_RE.finditer(self.message(idx)) if self.value(idx, m.group(1)) is None]
 
+    def auto_assign(self, templates: list[dict]) -> int:
+        """Sau khi import: ô Nội dung trùng tên mẫu -> thay bằng nội dung mẫu; chữ khác -> giữ nguyên;
+        trống -> tự chọn mẫu theo số ngày quá hạn. Trả về số dòng được gán mẫu."""
+        count = 0
+        for idx in self.indices():
+            note = self.message(idx).strip()
+            if note:
+                tpl = find_template(note, templates)
+            else:
+                tpl = template_for_days(days_overdue(self.field(idx, 'songay'), self.field(idx, 'han')), templates)
+            if tpl:
+                self.set_message(idx, tpl['text'])
+                count += 1
+        return count
+
     def set_message(self, idx: int, text: str):
         if not self._cols.get('noidung'):
             self.df['noidung'] = ""
@@ -180,14 +252,35 @@ class ContactStore:
         self.df.at[idx, self._cols['noidung']] = text
 
     def status(self, idx: int) -> str:
+        """Đã gửi / Đang gửi... / Chưa gửi (file cũ ghi "Thành công" vẫn tính là đã gửi)."""
         if 'trangthai' in self.df.columns:
             val = self.df.at[idx, 'trangthai']
-            return str(val).strip() if pd.notna(val) else cfg.STATUS_PENDING
+            val = str(val).strip() if pd.notna(val) else ''
+            if _norm(val) in ('đã gửi', 'da gui', 'thành công', 'thanh cong'):
+                return cfg.STATUS_OK
+            if val == cfg.STATUS_SENDING:
+                return val
         return cfg.STATUS_PENDING
 
+    def status_text(self, idx: int) -> str:
+        """Trạng thái hiện trên bảng: 'Chưa gửi' kèm lý do (cột Thông báo) để phân biệt tin lỗi với tin chưa gửi lần nào."""
+        status = self.status(idx)
+        if status == cfg.STATUS_PENDING and 'thongbao' in self.df.columns:
+            note = self.df.at[idx, 'thongbao']
+            if pd.notna(note) and str(note).strip():
+                return f"{status} ({str(note).strip()})"
+        return status
+
     def set_status(self, idx: int, status: str):
+        """Cột Trạng thái chỉ ghi Đã gửi / Chưa gửi; lý do lỗi (không tìm thấy, SĐT sai...) ghi vào cột Thông báo."""
         if self.loaded and 'trangthai' in self.df.columns:
-            self.df.at[idx, 'trangthai'] = status
+            if status in (cfg.STATUS_OK, cfg.STATUS_SENDING, cfg.STATUS_PENDING):
+                self.df.at[idx, 'trangthai'] = status
+                if status == cfg.STATUS_OK:
+                    self.set_note(idx, "")
+            else:
+                self.df.at[idx, 'trangthai'] = cfg.STATUS_PENDING
+                self.set_note(idx, status)
 
     def set_note(self, idx: int, note: str):
         if self.loaded:

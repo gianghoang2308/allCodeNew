@@ -4,7 +4,7 @@ Ví dụ:
     python cli.py ds.xlsx
     python cli.py ds.xlsx --delay 20 --limit 50
     python cli.py ds.xlsx --account "Tài khoản 2"   (tên tab trong GUI)
-Các dòng đã "Thành công" sẽ được bỏ qua, kết quả ghi ngược vào chính file Excel.
+Các dòng đã "Đã gửi" sẽ được bỏ qua, kết quả ghi ngược vào chính file Excel.
 """
 import argparse
 import logging

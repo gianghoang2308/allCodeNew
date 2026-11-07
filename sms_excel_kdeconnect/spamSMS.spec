@@ -1,7 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 # Build (onedir):  python -m PyInstaller spamSMS.spec --noconfirm
-# Ket qua: dist\SMSTool\spamSMS.exe (+ _internal\). Sau do chay build_release.ps1 de chep KDE Connect
-# vao dist\SMSTool\kdeconnect\ va nen thanh SMSTool.zip.
+# Ket qua: dist\SMSTool\spamSMS.exe (+ _internal\). Dong goi + nen zip: ..\build_tools.ps1 -Only SMS
 from PyInstaller.utils.hooks import collect_all
 
 datas = [('icon.ico', '.')]

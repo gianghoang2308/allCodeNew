@@ -11,3 +11,4 @@ license.json
 
 *.db
 test_run_report.txt
+release/

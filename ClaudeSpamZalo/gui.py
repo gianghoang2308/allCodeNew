@@ -41,7 +41,7 @@ COLUMNS = [
     ("han", "Hạn TT", 85, "center"),
     ("sotien", "Số tiền", 95, "e"),
     ("noidung", "Nội dung (kích đúp để sửa)", 200, "w"),
-    ("trangthai", "Trạng thái", 105, "center"),
+    ("trangthai", "Trạng thái", 170, "center"),
 ]
 
 
@@ -308,7 +308,7 @@ class AccountTab(ctk.CTkFrame):
             f = self.store.field
             self.tree.insert("", "end", iid=str(idx), values=(
                 CHECKED, idx + 1, f(idx, "sdt"), f(idx, "hoten"), f(idx, "mahd"),
-                f(idx, "han"), f(idx, "sotien"), preview(self.store.message(idx)), self.store.status(idx),
+                f(idx, "han"), f(idx, "sotien"), preview(self.store.message(idx)), self.store.status_text(idx),
             ))
         first = self.tree.get_children()
         if first:   # chọn sẵn khách đầu tiên để cột mẫu tin nhắn hiện nội dung đã điền
@@ -427,9 +427,10 @@ class AccountTab(ctk.CTkFrame):
         except Exception as e:
             messagebox.showerror("Lỗi", f"Không đọc được file Excel:\n{e}")
             return
+        auto = self.store.auto_assign(self.app.template_panel.templates)
         self._populate()
         self.lbl_file.configure(text=f"Excel: {os.path.basename(path)} ({len(self.store)} dòng)")
-        self._status(f"Đã tải {len(self.store)} dòng", COLOR_OK)
+        self._status(f"Đã tải {len(self.store)} dòng, tự gán mẫu cho {auto} dòng", COLOR_OK)
 
     def export_excel(self):
         if not self.store.loaded:
@@ -598,7 +599,7 @@ class AccountTab(ctk.CTkFrame):
     def _row_status(self, idx, status):
         iid = str(idx)
         if self.tree.exists(iid):
-            self.tree.set(iid, "trangthai", status)
+            self.tree.set(iid, "trangthai", self.store.status_text(idx))   # Đã gửi / Đang gửi... / Chưa gửi (kèm lý do lỗi)
 
     def _need_login(self):
         self._status("Chờ quét QR trong trình duyệt", COLOR_ERR)

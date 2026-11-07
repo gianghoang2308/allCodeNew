@@ -29,11 +29,12 @@ def check_dependencies(need_gui: bool) -> bool:
 def main():
     # Task Scheduler / chuyển hướng ra file dùng cp1252 -> in tiếng Việt sẽ crash
     for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors="replace")
+        if stream is not None:   # .exe khong co console -> None
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
     use_cli = len(sys.argv) > 1   # có bất kỳ tham số nào (kể cả --delay đứng trước file) -> CLI
 
-    if not check_dependencies(need_gui=not use_cli):
+    if not getattr(sys, "frozen", False) and not check_dependencies(need_gui=not use_cli):
         sys.exit(1)
 
     if use_cli:
