@@ -13,7 +13,7 @@ App Tkinter ──(publishable key, HTTPS)──► Supabase REST /rest/v1/rpc/*
                                               ▼  (SECURITY DEFINER, chỉ trả thông tin của đúng key được hỏi)
                                          PostgreSQL: users, licenses, license_devices, license_logs, admins
                                               ▲
-Admin dashboard (FastAPI, Render) ──(DATABASE_URL, role postgres)──┘
+Admin dashboard (FastAPI, hostless) ──(DATABASE_URL, role postgres)──┘
 ```
 
 - App **không** đọc/ghi bảng trực tiếp: RLS bật trên mọi bảng, không có policy, quyền bảng của `anon`/`authenticated` đã bị thu hồi.

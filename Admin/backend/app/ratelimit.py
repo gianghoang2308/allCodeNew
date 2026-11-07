@@ -1,4 +1,5 @@
 """Gioi han tan suat trong bo nho (sliding window). Du cho 1 instance; nhieu instance thi dung Redis."""
+import os
 import threading
 import time
 from collections import defaultdict, deque
@@ -53,8 +54,18 @@ def too_many(message: str, retry_after: int) -> HTTPException:
                          headers={"Retry-After": str(retry_after)})
 
 
+# So proxy dang tin dung truoc app (hostless: 1). 0 = khong doc X-Forwarded-For (chay truc tiep / local).
+TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS", "0"))
+
+
 def client_ip(request: Request) -> str:
-    # run.py bat proxy_headers -> request.client la IP that khi chay sau proxy cua Render
+    # Lay IP tu PHAI sang trong X-Forwarded-For: moi proxy NOI THEM IP no thay vao cuoi, nen phan tu thu N tu
+    # cuoi (N = so proxy tin dung) do proxy cua minh ghi, client khong gia duoc. Phan tu dau tien thi client tu
+    # dien tuy y -> khong dung request.client (uvicorn voi FORWARDED_ALLOW_IPS="*" lay phan tu dau).
+    if TRUSTED_PROXY_HOPS > 0:
+        hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+        if hops:
+            return hops[-min(TRUSTED_PROXY_HOPS, len(hops))]
     return request.client.host if request.client else "unknown"
 
 

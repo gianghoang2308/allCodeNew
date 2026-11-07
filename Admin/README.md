@@ -81,16 +81,17 @@ Database giữ trên Supabase. Frontend + backend đóng chung 1 Docker image (`
 - **Repo**: `gianghoang2308/Admin`, nhánh `main` — **Build**: Dockerfile ở gốc repo (`Dockerfile`), build context = gốc repo
   (trong repo tổng `allCodeNew` thì là thư mục `Admin/`)
 - **Cổng**: `8000` (hoặc host tự cấp qua biến `PORT`) — **Health check**: `/api/health`
-- **Cài đặt hostless** (Settings → `hostless.yaml`): chỉ **1 dịch vụ**, KHÔNG tạo dịch vụ riêng cho `backend/` hay `frontend/`
-  - Build system: **Dockerfile** (không để `auto`: hostless sẽ dùng Railpack và báo "could not determine how to build the app")
-  - `dockerfile_path: Dockerfile`
+- **Cài đặt hostless**: file [`hostless.yaml`](hostless.yaml) (đã commit cùng thư mục). Chỉ **1 dịch vụ**, KHÔNG tạo dịch vụ riêng cho `backend/` hay `frontend/`
+  - `build.system: docker` (không để `auto`: hostless sẽ dùng Railpack và báo "could not determine how to build the app")
+  - `dockerfile_path: ./Dockerfile`
+  - `build_context_directory: /` (gốc repo, để các lệnh `COPY frontend/...`, `COPY backend/...` trong Dockerfile chạy được)
   - `working_directory: /` (KHÔNG để `/backend`: code trong container nằm ở `/app`, để `/backend` thì app không chạy được)
   - `health_check.http_path: /api/health`
 - **Biến môi trường** (nhập trên hostless, KHÔNG commit `.env`):
 
 | Biến | Giá trị |
 |------|---------|
-| `DATABASE_URL` | URI Supabase **Session pooler** (cổng 5432), dạng `postgresql://postgres.<ref>:<mật khẩu>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres` — KHÔNG phải link `https://supabase.com/dashboard/...`; không dùng Direct connection (`db.xxx.supabase.co`, chỉ IPv6); mật khẩu có `@ # / :` phải URL-encode (`@` → `%40`) |
+| `DATABASE_URL` | URI Supabase **Session pooler** (cổng 5432), dạng `postgresql://postgres.<ref>:<mật khẩu>@<pooler-host>:5432/postgres` — copy nguyên từ Supabase, host tùy region/cluster (vd `aws-0-ap-southeast-1.pooler.supabase.com` hoặc `aws-1-...`); KHÔNG phải link `https://supabase.com/dashboard/...`; không dùng Direct connection (`db.xxx.supabase.co`, chỉ IPv6); mật khẩu có `@ # / :` phải URL-encode (`@` → `%40`) |
 | `JWT_SECRET` | chuỗi ngẫu nhiên dài, đặt 1 lần rồi không đổi |
 | `DEFAULT_ADMIN_PASSWORD` | mật khẩu Super Admin (chỉ dùng khi chưa có tài khoản `admin`) |
 | `FRONTEND_URL` | URL thật của app trên hostless, vd `https://admin.xxx.hostless.cloud` (link trong email quên MK) |

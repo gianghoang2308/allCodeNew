@@ -1,0 +1,11 @@
+build:
+  system: docker
+
+dockerfile_path: ./Dockerfile
+working_directory: /
+build_context_directory: /
+
+health_check:
+  type: http
+  http_path: /api/health
+  interval_in_seconds: 30

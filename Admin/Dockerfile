@@ -16,7 +16,10 @@ FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8000 \
-    FORWARDED_ALLOW_IPS="*"
+    FORWARDED_ALLOW_IPS="*" \
+    TRUSTED_PROXY_HOPS=1
+# FORWARDED_ALLOW_IPS="*": hostless dung proxy rieng, khong biet truoc IP -> tin header X-Forwarded-Proto.
+# IP dung cho rate limit KHONG lay tu day ma tu ratelimit.client_ip (TRUSTED_PROXY_HOPS=1: lay IP do proxy ghi).
 WORKDIR /app
 COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt

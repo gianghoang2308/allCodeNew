@@ -63,7 +63,7 @@ curl http://localhost:8000/api/health
 
 - The app expects a PostgreSQL/Supabase database and stores configuration in `.env` files rather than hard-coded connection strings.
 - `Admin/supabase/migrations/` is the source of truth for database schema; backend code is aligned to it.
-- `Admin/render.yaml` defines the Render deployment setup that wires the app to the database and environment variables.
+- `Admin/Dockerfile` builds one container (React build served by FastAPI) and `Admin/hostless.yaml` configures the hostless.cloud deployment; the database URL and secrets are environment variables on hostless (see `Admin/README.md`).
 - License rules, product categories, and account limits are configured in `Admin/backend/app/config.py`.
 
 ## Key conventions
