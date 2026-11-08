@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 # Import thư viện giao diện
-from qtshadcn import setTheme, setThemeMode
+from qtshadcn import isDarkTheme, setTheme, setThemeMode
 from openpyxl import load_workbook, Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
@@ -25,6 +25,7 @@ from PySide6.QtGui import QIcon, QSyntaxHighlighter, QTextCharFormat, QColor
 
 import sms_templates as st
 import sms_gateway as gw
+import theme_fx_qt as tfx
 
 from license_gate import LICENSE, change_key, ensure_license
 from license_client import days_left
@@ -33,6 +34,7 @@ ICON_PATH = Path(__file__).with_name("icon.ico")
 APP_DIR = Path.home() / "SMSExcelKDEConnect"
 APP_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = APP_DIR / "history.sqlite3"
+UI_SETTINGS_FILE = APP_DIR / "ui_settings.json"   # giao diện sáng/tối người dùng chọn
 
 # ==========================================
 # ALIAS CỘT EXCEL
@@ -83,13 +85,32 @@ def row_value(row, name):
     return row["fields"].get(field if field else st.norm(name))
 
 
-SEND_OPTIONS = {"no_accent": False}   # True: bỏ dấu toàn bộ tin khi gửi (160 ký tự/tin thay vì 70)
+SEND_OPTIONS = {"no_accent": True}   # luôn bỏ dấu toàn bộ tin khi gửi (160 ký tự/tin thay vì 70) - tiết kiệm cước
+
+
+def render_text(template: str, value):
+    """Thay {hoten}, {mahd}... bằng value(tên); tên khách quá dài làm tin vượt 1 tin -> rút gọn tên (giữ tên gọi).
+    Dùng chung cho lúc gửi và khung xem trước, để số tin hiển thị đúng bằng số tin gửi đi (như Tpl.renderMessage)."""
+    def build(name_override=None):
+        def resolve(name):
+            if name_override is not None and st.field_for(name) == "hoten":
+                return name_override
+            return value(name)
+        text = st.fill(template, resolve)
+        return st.remove_accents(text) if SEND_OPTIONS["no_accent"] else text
+
+    text = build()
+    if st.sms_info(text)[1] > 1:
+        for short in st.short_names(value("hoten") or ""):
+            candidate = build(short)
+            if st.sms_info(candidate)[1] == 1:
+                return candidate
+    return text
 
 
 def render_message(row):
     """Nội dung sẽ gửi: thay {hoten}, {mahd}... và {tên cột bất kỳ} bằng dữ liệu của dòng."""
-    text = st.fill(row["message"], lambda name: row_value(row, name))
-    return st.remove_accents(text) if SEND_OPTIONS["no_accent"] else text
+    return render_text(row["message"], lambda name: row_value(row, name))
 
 
 def load_excel(path, templates=()):
@@ -165,7 +186,7 @@ def load_excel(path, templates=()):
         mark = norm(cell(tcol))
         if mark in DONE_MARKS:   # file kết quả lần trước: đã gửi thì không gửi lại
             row["status"], row["selected"] = "Đã gửi", False
-        elif mark == norm(UNCONFIRMED):   # chưa rõ đã tới khách chưa -> bỏ tích, kiểm tra trước khi gửi lại
+        elif mark in UNCONFIRMED_MARKS:   # chưa rõ đã tới khách chưa -> bỏ tích, kiểm tra trước khi gửi lại
             row["status"], row["selected"] = UNCONFIRMED, False
         update_row_check(row)
         result.append(row)
@@ -198,6 +219,8 @@ SENDING_LABELS = {"Đang chờ điện thoại", "Điện thoại đang gửi", 
 
 UNCONFIRMED = "Chưa xác nhận"   # đã giao cho điện thoại nhưng chưa biết kết quả -> có thể khách đã nhận
 RETRY_STATUSES = {"Lỗi", "Thất bại", "Đã hủy"}   # chắc chắn chưa gửi -> giữ tích để gửi lại
+# Đọc lại file kết quả: "Đang gửi" (xuất Excel giữa lúc gửi) = đã giao cho điện thoại -> coi như chưa xác nhận
+UNCONFIRMED_MARKS = {"chưa xác nhận", "chua xac nhan", "đang gửi", "dang gui"}
 
 
 def sent_label(status):
@@ -394,6 +417,8 @@ class GatewayDialog(QDialog):
         self.worker.start()
 
     def _checked(self, devices, error):
+        if not self.isVisible():   # đã bấm Hủy trong lúc đang kiểm tra -> không tự lưu / hiện thông báo
+            return
         self.check_btn.setEnabled(True)
         if devices is None:
             self.msg.setText(f"<span style='color:#f44336'>{error}</span>")
@@ -415,7 +440,11 @@ class GatewayDialog(QDialog):
         self._save(s)
 
     def _save(self, s):
-        gw.save_settings(s)
+        try:
+            gw.save_settings(s)
+        except OSError as e:
+            self.msg.setText(f"<span style='color:#f44336'>Không lưu được cài đặt: {e}</span>")
+            return
         QMessageBox.information(self, "Kết nối thành công",
                                 f"Đã kết nối điện thoại: {s['device_name'] or s['device_id'] or 'mặc định'}.\n"
                                 "Từ giờ mở tool là gửi được, không phải kết nối lại.")
@@ -538,17 +567,27 @@ class SmsTextDialog(QDialog):
         self.txt.setFocus()
 
     def _update_preview(self):
-        filled = st.fill(self.txt.toPlainText().strip(), self.resolve)
-        if SEND_OPTIONS["no_accent"]:
-            filled = st.remove_accents(filled)
+        raw = self.txt.toPlainText().strip()
+        filled = render_text(raw, self.resolve)   # giống hệt lúc gửi (kể cả rút gọn tên dài)
         self.preview.setPlainText(filled)
-        self.counter.setText("Tin gửi đi: " + st.sms_info_text(filled))
+        worst_chars, worst_parts = st.worst_case_info(raw)
+        ok = worst_parts <= 1
+        self.counter.setText("Tin gửi đi: " + st.sms_info_text(filled)
+                             + f"  ·  Tên/số tiền dài nhất: {worst_chars}/160 ký tự"
+                             + ("" if ok else f" = {worst_parts} TIN, nên rút gọn"))
+        self.counter.setStyleSheet("" if ok else f"color: {COLOR_WARN};")
 
     def _save(self):
         text = self.txt.toPlainText().strip()
         name = self.name_edit.text().strip() if self.name_edit else self.picked
         if not text or (self.name_edit and not name):
             QMessageBox.warning(self, "Cảnh báo", "Chưa nhập đủ nội dung")
+            return
+        worst_chars, worst_parts = st.worst_case_info(text)
+        if worst_parts > 1 and QMessageBox.question(
+                self, "Tin có thể thành nhiều tin",
+                f"Với khách tên dài / số tiền lớn, tin này dài tới {worst_chars} ký tự = {worst_parts} tin "
+                "(tính cước gấp {0} lần).\nVẫn lưu?".format(worst_parts)) != QMessageBox.Yes:
             return
         if self.on_save(name, text) is False:
             return
@@ -578,6 +617,18 @@ class TemplatePanel(QFrame):
         self.customer.setWordWrap(True)
         lay.addWidget(self.customer)
 
+        # 2 tab: Bình thường / Gay gắt
+        self.group = "normal"
+        tabs = QHBoxLayout()
+        self.group_btns = {}
+        for key, label in st.GROUPS.items():
+            b = QPushButton(label)
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, k=key: self.set_group(k))
+            tabs.addWidget(b)
+            self.group_btns[key] = b
+        lay.addLayout(tabs)
+
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -588,19 +639,31 @@ class TemplatePanel(QFrame):
         lay.addWidget(add)
         rnd = QPushButton("🎲 Random mẫu cho người nhận")
         rnd.setStyleSheet("background:#d35400; color:white;")
-        rnd.clicked.connect(lambda: self.win.random_templates(self.templates))
+        rnd.clicked.connect(lambda: self.win.random_templates(   # chỉ random trong tab đang mở
+            [t for t in self.templates if t.get("group", "normal") == self.group]))
         lay.addWidget(rnd)
         self.render()
 
+    def set_group(self, key):
+        self.group = key
+        self.render()
+
     def render(self):
+        for key, b in self.group_btns.items():
+            active = key == self.group
+            b.setChecked(active)
+            color = "#c0392b" if key == "strict" else "#1f6aa5"
+            b.setStyleSheet(f"background:{color}; color:white; font-weight:bold;" if active else "")
         holder = QWidget()
         v = QVBoxLayout(holder)
         v.setContentsMargins(2, 2, 2, 2)
         self.bodies = []
         for i, t in enumerate(self.templates):
+            if t.get("group", "normal") != self.group:
+                continue
             card = QFrame()
             card.setObjectName("card")
-            card.setStyleSheet("#card { border: 1px solid #3a3a3a; border-radius: 8px; }")
+            card.setStyleSheet("#card { border: 1px solid rgba(128, 128, 128, 110); border-radius: 8px; }")   # hợp cả sáng/tối
             c = QVBoxLayout(card)
             name = QLabel(t["name"])
             name.setStyleSheet("font-weight: bold;")
@@ -658,7 +721,8 @@ class TemplatePanel(QFrame):
 
     def copy(self, i):
         t = self.templates[i]
-        QApplication.clipboard().setText(st.fill(t["text"], self._resolve()))
+        text = st.fill(t["text"], self._resolve())
+        QApplication.clipboard().setText(st.remove_accents(text) if SEND_OPTIONS["no_accent"] else text)
         r = self.win.current_customer()
         self.win.status_label.setText(f"Đã sao chép mẫu \"{t['name']}\"" + (f" cho {r['name']}" if r else ""))
 
@@ -673,10 +737,10 @@ class TemplatePanel(QFrame):
         def on_save(name, text):
             if self._name_taken(name):
                 return False
-            self.templates.append({"name": name, "text": text})
+            self.templates.append({"name": name, "text": text, "group": self.group})
             self._save()
 
-        SmsTextDialog(self, "Nhập mẫu mới", "", "", on_save, name=name, **self.win.template_context()).exec()
+        SmsTextDialog(self, f"Nhập mẫu mới ({st.GROUPS[self.group]})", "", "", on_save, name=name, **self.win.template_context()).exec()
 
     def edit(self, i):
         t = self.templates[i]
@@ -711,6 +775,7 @@ class MainWindow(QMainWindow):
         self.chips = list(st.DEFAULT_CHIPS)
         self.check_worker = None
         self.worker = None
+        self.closing = False
 
         root = QWidget()
         self.setCentralWidget(root)
@@ -721,6 +786,9 @@ class MainWindow(QMainWindow):
         self.license_label = QLabel()
         self.license_label.setWordWrap(True)
         license_bar.addWidget(self.license_label, 1)
+        # Thanh trượt sáng/tối (☾ trái = tối, ☀ phải = sáng), chuyển màu lan tròn từ đây ra cả cửa sổ
+        self.theme_switch = tfx.ThemeSwitch("dark" if isDarkTheme() else "light", lambda m: self.theme.set_theme(m))
+        license_bar.addWidget(self.theme_switch)
         self.change_key_btn = QPushButton("🔑 Nhập key mới")
         self.change_key_btn.setToolTip("Nhập key khác cho máy này (vd key gia hạn mới mua)")
         self.change_key_btn.clicked.connect(self.on_change_key)
@@ -800,6 +868,9 @@ class MainWindow(QMainWindow):
         self.no_accent = QCheckBox("Gửi không dấu (160 ký tự/tin)")
         self.no_accent.setToolTip("Tin có dấu chỉ được 70 ký tự/tin. Tích để tự bỏ dấu toàn bộ tin khi gửi, "
                                   "kể cả tên khách lấy từ Excel.")
+        self.no_accent.setChecked(True)   # bắt buộc gửi không dấu (rẻ nhất), không cho tắt
+        self.no_accent.setEnabled(False)
+        self.no_accent.setToolTip("Luôn gửi không dấu để tiết kiệm cước (tin có dấu chỉ 70 ký tự/tin).")
         self.no_accent.toggled.connect(self.on_no_accent)
         controls.addWidget(self.no_accent)
 
@@ -828,6 +899,16 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.status_label)
 
         self.refresh_phone_status()
+
+    def _apply_theme(self, mode):
+        setThemeMode(mode, save=False)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not getattr(self, "theme", None):
+            self.theme = tfx.ThemeTransition(self, self.centralWidget(), self.theme_switch, UI_SETTINGS_FILE,
+                                             apply=self._apply_theme)
+            QTimer.singleShot(0, lambda: self.theme.init_titlebar("dark" if isDarkTheme() else "light"))
 
     def set_license(self, info):
         self.license_info = info
@@ -904,6 +985,9 @@ class MainWindow(QMainWindow):
             self.refresh_phone_status()
 
     def import_file(self):
+        if self.is_sending():   # thay danh sách khi đang gửi -> bảng hiện file mới mà điện thoại vẫn gửi file cũ
+            QMessageBox.warning(self, "Đang gửi", "Hãy dừng gửi SMS trước khi import file khác.")
+            return
         path, _ = QFileDialog.getOpenFileName(self, "Chọn file Excel", "", "Excel (*.xlsx)")
         if not path: return
         try:
@@ -945,7 +1029,8 @@ class MainWindow(QMainWindow):
             h.addStretch()
             self.table.setCellWidget(display_row, 0, holder)
 
-            check = r["error"] or f"OK · {st.sms_info(r['rendered'])[1]} tin"
+            chars, parts, _ = st.sms_info(r["rendered"])
+            check = r["error"] or (f"OK · {chars} ký tự · {parts} tin" + (" ⚠ nhiều tin" if parts > 1 else ""))
             content = (f"[{r['template']}] " if r["template"] else "") + r["rendered"]
             vals = [r["phone"], r["name"], r["case"], r["due"], r["amount"], content, check, sent_label(r["status"])]
             for col, value in enumerate(vals, start=1):
@@ -1125,14 +1210,18 @@ class MainWindow(QMainWindow):
         if not self.rows:
             QMessageBox.warning(self, "Lỗi", "Không có dữ liệu để xuất.")
             return
-        export_dir = Path("D:/CustomerInfo")
-        export_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Dùng ký tự đặc biệt để lách luật Windows
-        timestamp = datetime.now().strftime("%d∕%m∕%Y_%H∶%M∶%S")
-        file_path = export_dir / f"KetQua_SMS_{timestamp}.xlsx"
+        # Dùng ký tự đặc biệt (∕ ∶) để lách luật Windows. Thay SAU strftime: strftime của Windows đổi ∕ -> / và
+        # ∶ -> : (theo bảng mã máy) làm tên file sai -> lỗi "Invalid argument", không xuất được file.
+        timestamp = datetime.now().strftime("%d/%m/%Y_%H:%M:%S").replace("/", "∕").replace(":", "∶")
 
         try:
+            export_dir = Path("D:/CustomerInfo")
+            try:
+                export_dir.mkdir(parents=True, exist_ok=True)
+            except OSError:   # máy không có ổ D (hoặc ổ D là ổ đĩa CD) -> lưu vào Documents
+                export_dir = Path.home() / "Documents" / "CustomerInfo"
+                export_dir.mkdir(parents=True, exist_ok=True)
+            file_path = export_dir / f"KetQua_SMS_{timestamp}.xlsx"
             wb = Workbook()
             ws = wb.active
             ws.append(EXPORT_HEADERS)
@@ -1239,12 +1328,16 @@ class MainWindow(QMainWindow):
         self.send_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         rows = self.worker.rows if self.worker else []
+        stopped = bool(self.worker and not self.worker.is_running)
         counts = Counter(sent_label(r["status"]) for r in rows if r.get("status"))
         summary = ", ".join(f"{k}: {v}" for k, v in counts.most_common())
         unconfirmed = sum(1 for r in rows if r.get("status") == UNCONFIRMED)
         self.render_table()
-        self.status_label.setText(f"Đã hoàn tất gửi SMS. {summary}")
-        QMessageBox.information(self, "Hoàn tất", f"Quá trình gửi SMS đã kết thúc.\n\n{summary}"
+        if self.closing:   # đóng tool giữa chừng: closeEvent đã chờ luồng gửi dừng, không hiện thông báo
+            return
+        head = "Đã dừng gửi SMS." if stopped else "Đã hoàn tất gửi SMS."
+        self.status_label.setText(f"{head} {summary}")
+        QMessageBox.information(self, "Đã dừng" if stopped else "Hoàn tất", f"{head}\n\n{summary}"
                                 + "\n\nDòng đã giao cho điện thoại được tự bỏ tích: bấm Gửi lần nữa chỉ gửi các dòng "
                                   "còn tích (gửi lỗi / chưa tới lượt)."
                                 + (f"\n\n{unconfirmed} tin 'Chưa xác nhận': điện thoại đã nhận lệnh nhưng chưa báo kết quả "
@@ -1256,7 +1349,30 @@ class MainWindow(QMainWindow):
     def stop_sending(self):
         if self.worker:
             self.worker.is_running = False
-            self.status_label.setText("Đang dừng...")
+            self.stop_btn.setEnabled(False)
+            self.status_label.setText("Đang dừng... (chờ tin đang gửi xong)")
+
+    def closeEvent(self, event):
+        """Đóng tool khi đang gửi: hỏi lại, dừng luồng gửi và chờ nó thoát (tránh crash
+        'QThread destroyed while running' và mất kết quả chưa ghi vào lịch sử)."""
+        if self.is_sending():
+            if QMessageBox.question(self, "Đang gửi SMS",
+                                    "Đang gửi SMS. Dừng gửi và thoát tool?") != QMessageBox.Yes:
+                event.ignore()
+                return
+            self.closing = True
+            self.worker.is_running = False
+            self.status_label.setText("Đang dừng gửi để thoát...")
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                self.worker.wait()   # tối đa ~1 lần gọi máy chủ (20s) + 1 nhịp hỏi trạng thái (3s)
+            finally:
+                QApplication.restoreOverrideCursor()
+            QApplication.processEvents()   # nhận các trạng thái cuối -> ghi lịch sử
+        for w in [self.check_worker, *getattr(self, "old_checks", [])]:
+            if w and w.isRunning():
+                w.wait()
+        super().closeEvent(event)
 
 # ==========================================
 # KHỞI CHẠY
@@ -1268,7 +1384,7 @@ if __name__ == "__main__":
     
     # KÍCH HOẠT GIAO DIỆN QTSHADCN
     try:
-        setThemeMode("dark", save=False)
+        setThemeMode(tfx.load_theme(UI_SETTINGS_FILE), save=False)   # nhớ lựa chọn sáng/tối lần trước
         # Bạn cần tạo file my_theme.xml theo tài liệu của qtshadcn, 
         # hoặc xóa dòng dưới đi để dùng theme mặc định của nó.
         # setTheme("my_theme.xml", save=False) 

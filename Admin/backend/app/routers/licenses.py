@@ -2,7 +2,7 @@ import csv
 import io
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import DBAPIError
@@ -310,7 +310,7 @@ def reset_devices(license_id: int, db: Session = Depends(get_db), me: Admin = De
 
 
 @router.get("/{license_id}/logs", response_model=list[LogOut])
-def license_logs(license_id: int, limit: int = 200, db: Session = Depends(get_db),
+def license_logs(license_id: int, limit: int = Query(200, ge=1, le=1000), db: Session = Depends(get_db),
                  _: Admin = Depends(get_current_admin)):
     lic = _get(db, license_id)
     return db.scalars(select(LicenseLog).where(or_(LicenseLog.license_id == lic.id,
@@ -337,7 +337,7 @@ def _logs_with_product(stmt, db: Session) -> list[LogOut]:
 
 @logs_router.get("", response_model=list[LogOut])
 def all_logs(search: str | None = None, event: str | None = None, success: bool | None = None,
-             product: str | None = None, limit: int = 300,
+             product: str | None = None, limit: int = Query(300, ge=1, le=1000),
              db: Session = Depends(get_db), _: Admin = Depends(get_current_admin)):
     stmt = select(LicenseLog, License.product).outerjoin(License, License.id == LicenseLog.license_id)
     if product:

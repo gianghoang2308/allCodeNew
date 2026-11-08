@@ -3,7 +3,7 @@
 ## Repository context
 
 - This repo is a small multi-project workspace. The main app under active development is `Admin/`, which contains a FastAPI backend (`Admin/backend`) and a Vite/React frontend (`Admin/frontend`).
-- Other folders in this repo (`ClaudeSpamZalo`, `sms_excel_kdeconnect`, `SendingEmail`) are separate standalone tools and are not part of the same stack as the main admin app.
+- Other folders in this repo (`ClaudeSpamZalo`, `sms_gateway_tool`, `SendingEmail`) are separate standalone tools and are not part of the same stack as the main admin app.
 - For most code changes, work inside `Admin/` and keep the Supabase/PostgreSQL schema in `Admin/supabase/migrations/` aligned with any model or API changes.
 
 ## Build, test, and validation commands

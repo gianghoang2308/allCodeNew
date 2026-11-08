@@ -1,0 +1,187 @@
+"""Kiểm tra giao diện chạy offscreen (không hiện cửa sổ, mọi hộp thoại được giả lập)."""
+import pathlib
+
+import pytest
+from PySide6.QtWidgets import QMessageBox
+
+import main
+import sms_gateway as gw
+import sms_templates as st
+
+LICENSE_INFO = {"license_key": "ABCD-EFGH-IJKL-MNOP", "expires_at": None}
+
+
+@pytest.fixture
+def win(qapp, monkeypatch, tmp_path):
+    monkeypatch.setattr(st, "APP_DIR", tmp_path)
+    monkeypatch.setattr(st, "TEMPLATES_FILE", tmp_path / "sms_templates.json")
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "h.sqlite3")
+    monkeypatch.setattr(gw, "load_settings", lambda: {"server": "", "username": "", "password": "",
+                                                      "device_id": "", "device_name": ""})
+    calls = {"warning": [], "information": [], "question": []}
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: calls["warning"].append(a) or QMessageBox.Ok)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: calls["information"].append(a) or QMessageBox.Ok)
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: calls["warning"].append(a) or QMessageBox.Ok)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: calls["question"].append(a) or QMessageBox.Yes)
+    main.init_db()
+    w = main.MainWindow(LICENSE_INFO)
+    w.calls = calls
+    yield w
+    w.worker = None
+    w.is_sending = lambda: False
+    w.close()
+
+
+def load_rows(win, n=3):
+    rows = []
+    for i in range(n):
+        r = {"excel_row": i + 2, "phone": f"09{i:08d}", "name": f"Khach {i}", "case": f"HD{i}", "due": "",
+             "amount": "100", "days": "5", "message": "", "fields": {"hoten": f"Khach {i}", "mahd": f"HD{i}",
+             "sotien": "100", "songay": "5", "sdt": f"09{i:08d}"}, "template": "", "selected": True,
+             "status": "Chưa gửi", "detail": ""}
+        main.update_row_check(r)
+        rows.append(r)
+    win.rows = rows
+    win.render_table()
+
+
+def test_tabs_filter_cards(win):
+    p = win.template_panel
+    assert p.group == "normal"
+    assert {t["group"] for _, t in p.bodies} == {"normal"} and len(p.bodies) == 5
+    assert p.group_btns["normal"].isChecked() and not p.group_btns["strict"].isChecked()
+    p.group_btns["strict"].click()
+    assert p.group == "strict"
+    assert {t["group"] for _, t in p.bodies} == {"strict"} and len(p.bodies) == 5
+    assert p.group_btns["strict"].isChecked() and not p.group_btns["normal"].isChecked()
+
+
+def test_random_only_current_tab(win, monkeypatch):
+    load_rows(win, 20)
+    win.template_panel.set_group("strict")
+    strict_names = {t["name"] for t in st.DEFAULT_TEMPLATES if t["group"] == "strict"}
+    rnd = next(b for b in win.template_panel.findChildren(main.QPushButton) if "Random" in b.text())
+    rnd.click()
+    assert {r["template"] for r in win.rows} <= strict_names
+    assert all(st.sms_info(r["rendered"])[1] == 1 for r in win.rows)
+
+
+def test_card_buttons_use_real_index(win):
+    """Nút Áp dụng trên thẻ ở tab Gay gắt phải gán đúng mẫu (chỉ số trong toàn bộ danh sách)."""
+    load_rows(win, 2)
+    win.template_panel.set_group("strict")
+    win.table.selectRow(0)
+    body, tpl = win.template_panel.bodies[0]
+    card = body.parentWidget()
+    apply_btn = next(b for b in card.findChildren(main.QPushButton) if b.text() == "Áp dụng")
+    apply_btn.click()
+    assert win.rows[0]["template"] == tpl["name"]
+
+
+def test_add_stores_current_group(win, monkeypatch):
+    def fake_dialog(parent, title, header, text, on_save, **kw):
+        class D:
+            def exec(self_inner):
+                on_save("Mau moi gay gat", "Tra no {hoten}")
+        return D()
+    monkeypatch.setattr(main, "SmsTextDialog", fake_dialog)
+    win.template_panel.set_group("strict")
+    win.template_panel.add()
+    t = next(t for t in win.template_panel.templates if t["name"] == "Mau moi gay gat")
+    assert t["group"] == "strict"
+    assert any(x["name"] == "Mau moi gay gat" for x in st.load())   # đã lưu file
+    assert any(t2["name"] == "Mau moi gay gat" for _, t2 in win.template_panel.bodies)
+
+
+def test_no_accent_forced(win):
+    assert main.SEND_OPTIONS["no_accent"] is True
+    assert win.no_accent.isChecked() and not win.no_accent.isEnabled()
+
+
+def test_import_blocked_while_sending(win, monkeypatch):
+    monkeypatch.setattr(win, "is_sending", lambda: True)
+    opened = []
+    monkeypatch.setattr(main.QFileDialog, "getOpenFileName", lambda *a, **k: opened.append(1) or ("", ""))
+    win.import_file()
+    assert opened == [] and win.calls["warning"]
+
+
+def test_on_sms_result_unticks_delivered_rows(win):
+    load_rows(win, 3)
+
+    class W:
+        rows = win.rows
+    win.worker = W()
+    win.counted = set()
+    win.sending_idx = [0, 1, 2]
+    win.progress.setMaximum(3)
+    win.progress.setValue(0)
+    win.on_sms_result(0, "Đã gửi", "id=a", True)
+    win.on_sms_result(1, "Lỗi", "x", True)
+    win.on_sms_result(2, main.UNCONFIRMED, "id=c", True)
+    assert [r["selected"] for r in win.rows] == [False, True, False]
+    assert win.progress.value() == 3
+    assert win.table.item(0, 8).text() == "Đã gửi"
+
+
+def test_sms_text_dialog_warns_long_template(win):
+    on_save_calls = []
+    d = main.SmsTextDialog(win, "t", "", "", lambda n, t: on_save_calls.append((n, t)),
+                           resolve=st.sample_value, chips=st.DEFAULT_CHIPS, preview_label="p", name="X")
+    d.txt.setPlainText("{hoten} " + "x" * 150)
+    assert "TIN" in d.counter.text()
+    QMessageBox.question = lambda *a, **k: QMessageBox.No
+    d._save()
+    assert on_save_calls == []
+    QMessageBox.question = lambda *a, **k: QMessageBox.Yes
+    d._save()
+    assert on_save_calls and on_save_calls[0][0] == "X"
+    d.txt.setPlainText("Chao {hoten}")
+    assert "TIN" not in d.counter.text()
+
+
+def test_gateway_dialog_ignores_result_after_cancel(win, monkeypatch):
+    saved = []
+    monkeypatch.setattr(gw, "save_settings", lambda s: saved.append(s))
+    d = main.GatewayDialog(win)
+    d.e_user.setText("u")
+    d.e_pass.setText("p")
+    d._checked([{"id": "dev1", "name": "Phone"}], "")   # hộp thoại không hiển thị = đã Hủy
+    assert saved == []
+
+
+def test_export_falls_back_to_documents(win, monkeypatch, tmp_path):
+    load_rows(win, 2)
+    real_mkdir = pathlib.Path.mkdir
+
+    def mkdir(self, *a, **k):
+        if str(self).replace("\\", "/").upper().startswith("D:/CUSTOMERINFO"):
+            raise OSError("no drive D")
+        return real_mkdir(self, *a, **k)
+    monkeypatch.setattr(pathlib.Path, "mkdir", mkdir)
+    monkeypatch.setattr(main.Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(main.os, "startfile", lambda p: None, raising=False)
+    win.export_to_excel()
+    files = list((tmp_path / "Documents" / "CustomerInfo").glob("KetQua_SMS_*.xlsx"))
+    assert not win.calls["warning"], win.calls["warning"]
+    assert len(files) == 1
+    from openpyxl import load_workbook
+    ws = load_workbook(files[0]).active
+    assert [c.value for c in ws[1]] == main.EXPORT_HEADERS
+    assert ws.max_row == 3
+
+
+def test_close_while_sending_stops_worker(win, monkeypatch):
+    class FakeWorker:
+        is_running = True
+        waited = False
+
+        def isRunning(self):
+            return not self.waited
+
+        def wait(self):
+            self.waited = True
+    fw = FakeWorker()
+    win.worker = fw
+    win.close()
+    assert fw.is_running is False and fw.waited and win.closing

@@ -85,11 +85,6 @@ DEFAULT_TEMPLATES = [
              "Kính đề nghị Quý khách liên hệ và thực hiện nghĩa vụ thanh toán theo hợp đồng. "
              "Trường hợp không nhận được phản hồi, chúng tôi buộc phải xử lý khoản nợ theo các điều khoản "
              "của hợp đồng đã ký và quy định của pháp luật." + _IGNORE + _SIGN},
-    {"name": "Cảm ơn đã thanh toán",
-     "subject": "Xác nhận thanh toán hợp đồng {mahd}",
-     "text": "Kính gửi Quý khách {hoten},\n\n"
-             "Chúng tôi đã nhận được khoản thanh toán cho hợp đồng số {mahd}. "
-             "Xin chân thành cảm ơn Quý khách và chúc Quý khách nhiều sức khỏe, thành công." + _SIGN},
     # --- Mẫu theo số ngày quá hạn (soạn từ dữ liệu Book1) ---
     {"name": "Quá hạn 1-10 ngày",
      "subject": "Nhắc thanh toán khoản quá hạn - hợp đồng {mahd}",
@@ -146,10 +141,9 @@ DEFAULT_TEMPLATES = [
     {"name": "VPB - Thanh toán một phần",
      "subject": "Ghi nhận thanh toán một phần - hợp đồng {mahd}",
      "text": "Ông/Bà {hoten}, đã ghi nhận một phần thanh toán hợp đồng {mahd}. Số tiền còn lại {sotien} VNĐ cần được thanh toán sớm để chấm dứt tình trạng quá hạn."},
-    {"name": "VPB - Xác nhận đã thanh toán",
-     "subject": "Xác nhận thanh toán - hợp đồng {mahd}",
-     "text": "Ông/Bà {hoten}, đã ghi nhận thanh toán hợp đồng {mahd}. Cảm ơn Quý khách đã hợp tác."},
 ]
+# Mẫu cảm ơn đã thanh toán đã bỏ: xóa luôn khỏi file mẫu đã lưu của khách khi đọc
+REMOVED_TEMPLATES = {"Cảm ơn đã thanh toán", "VPB - Xác nhận đã thanh toán"}
 
 
 def norm(value) -> str:
@@ -225,7 +219,8 @@ def format_cell(value) -> str:
 def format_money(text: str) -> str:
     """"2500000" / "2500000.0" -> "2.500.000". Ô đã có chữ/định dạng sẵn thì giữ nguyên."""
     t = text.strip()   # 528.97 -> 529; ô đã định dạng sẵn (2.000.000) giữ nguyên
-    if re.fullmatch(r"\d+(\.\d{1,2}|\.\d{4,}|\.0+)?", t):
+    # Không nhận ".000": "500.000" là ô chữ đã định dạng (500 nghìn), không phải số thập phân 500.0
+    if re.fullmatch(r"\d+(\.\d{1,2}|\.\d{4,})?", t):
         return f"{round(float(t)):,}".replace(",", ".")
     return text
 
@@ -295,7 +290,8 @@ def load() -> list[dict]:
     templates = []
     legacy = False
     for item in data:
-        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str) \
+                or item["name"] in REMOVED_TEMPLATES:
             continue
         if "text" in item:
             templates.append({"name": item["name"], "subject": str(item.get("subject", "")),

@@ -62,6 +62,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -138,7 +140,6 @@ fun MainScreen(
     val fileName by AppState.fileName.collectAsState()
     val sending by AppState.sending.collectAsState()
     val progress by AppState.progress.collectAsState()
-    val noAccent by AppState.noAccent.collectAsState()
     val summary by AppState.finishedSummary.collectAsState()
 
     var screen by remember { mutableStateOf(Screen.Main) }
@@ -291,8 +292,9 @@ fun MainScreen(
                         OutlinedButton(onClick = { pickRandom = true }, enabled = !sending && rows.isNotEmpty(),
                             contentPadding = PaddingValues(horizontal = 10.dp)) { Text("🎲 Random") }
                         Spacer(Modifier.weight(1f))
+                        // Luôn gửi không dấu (160 ký tự/tin) để tiết kiệm cước - giống tool máy tính, không cho tắt
                         Text("Không dấu", fontSize = 13.sp)
-                        Switch(checked = noAccent, onCheckedChange = { AppState.setNoAccent(it) }, enabled = !sending)
+                        Switch(checked = true, onCheckedChange = null, enabled = false)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
@@ -495,10 +497,11 @@ fun MessageDialog(
     var warn by remember { mutableStateOf("") }
     val chips by AppState.chips.collectAsState()
     val templates by AppState.templates.collectAsState()
-    val noAccent by AppState.noAccent.collectAsState()
+    var confirmLong by remember { mutableStateOf(false) }   // đã cảnh báo "có thể thành nhiều tin", bấm Lưu lần nữa để lưu
 
     val resolve: (String) -> String? = { n -> customer?.value(n) ?: if (customer == null) Tpl.sampleValue(n) else null }
-    val preview = Tpl.fill(tf.text.trim(), resolve).let { if (noAccent) Tpl.removeAccents(it) else it }
+    val preview = Tpl.renderMessage(tf.text.trim(), resolve)   // luôn gửi không dấu, tên dài thì rút gọn
+    val (worstChars, worstParts) = Tpl.worstCaseInfo(tf.text.trim())
 
     fun insert(s: String) {
         val sel = tf.selection
@@ -530,12 +533,14 @@ fun MessageDialog(
                     }
                     Text(Tpl.PLACEHOLDER_HINT, fontSize = 11.sp, color = Color.Gray)
                 }
-                OutlinedTextField(value = tf, onValueChange = { tf = it }, readOnly = readOnly, label = { Text("Nội dung") },
+                OutlinedTextField(value = tf, onValueChange = { tf = it; confirmLong = false }, readOnly = readOnly, label = { Text("Nội dung") },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Tin gửi đi: " + Tpl.smsInfoText(preview), fontSize = 12.sp, modifier = Modifier.weight(1f))
                     if (!readOnly) TextButton(onClick = { tf = TextFieldValue(Tpl.removeAccents(tf.text)) }) { Text("Bỏ dấu") }
                 }
+                Text("Tên/số tiền dài nhất: $worstChars/160 ký tự" + if (worstParts > 1) " = $worstParts TIN, nên rút gọn" else "",
+                    fontSize = 12.sp, color = if (worstParts > 1) AMBER else Color.Gray)
                 val missing = Tpl.unresolved(tf.text, resolve)
                 if (missing.isNotEmpty()) Text("File không có cột: " + missing.joinToString(", "), fontSize = 12.sp, color = RED)
                 Text(if (customer == null) "Xem trước (dữ liệu mẫu):" else "Xem trước:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -548,6 +553,12 @@ fun MessageDialog(
             if (!readOnly) TextButton(onClick = {
                 val text = tf.text.trim()
                 if (text.isEmpty() || (initialName != null && name.isBlank())) { warn = "Chưa nhập đủ nội dung"; return@TextButton }
+                val (wc, wp) = Tpl.worstCaseInfo(text)
+                if (wp > 1 && !confirmLong) {
+                    confirmLong = true
+                    warn = "Với khách tên dài / số tiền lớn, tin này dài tới $wc ký tự = $wp tin (tính cước gấp $wp lần). Bấm Lưu lần nữa để vẫn lưu."
+                    return@TextButton
+                }
                 if (!onSave(name.trim(), text, picked)) warn = "Tên mẫu đã tồn tại"
             }) { Text("Lưu") }
         },
@@ -557,11 +568,15 @@ fun MessageDialog(
 
 @Composable
 private fun TemplatePickDialog(title: String, onDismiss: () -> Unit, onPick: (Template) -> Unit) {
-    val templates by AppState.templates.collectAsState()
+    val all by AppState.templates.collectAsState()
+    val group by AppState.currentGroup.collectAsState()
+    val templates = all.filter { it.group == group }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontSize = 18.sp) },
         text = {
+            Column {
+            GroupTabs(all)
             LazyColumn {
                 items(templates) { t ->
                     Column(Modifier.fillMaxWidth().clickable { onPick(t) }.padding(vertical = 10.dp)) {
@@ -571,6 +586,7 @@ private fun TemplatePickDialog(title: String, onDismiss: () -> Unit, onPick: (Te
                     HorizontalDivider()
                 }
             }
+            }
         },
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } },
@@ -579,14 +595,18 @@ private fun TemplatePickDialog(title: String, onDismiss: () -> Unit, onPick: (Te
 
 @Composable
 private fun RandomDialog(count: Int, onDismiss: () -> Unit, onApply: (List<Template>) -> Unit) {
-    val templates by AppState.templates.collectAsState()
-    val chosen = remember { mutableStateListOf<String>().apply { addAll(templates.map { it.name }) } }
+    val all by AppState.templates.collectAsState()
+    val group by AppState.currentGroup.collectAsState()
+    val templates = all.filter { it.group == group }   // chỉ random trong tab đang mở (giống tool máy tính)
+    val chosen = remember(group) { mutableStateListOf<String>().apply { addAll(templates.map { it.name }) } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("🎲 Random mẫu cho $count người đã tích", fontSize = 18.sp) },
         text = {
             Column {
-                Text("Mỗi người nhận được 1 mẫu ngẫu nhiên trong các mẫu đã chọn. Nội dung hiện tại sẽ bị thay.", fontSize = 12.sp, color = Color.Gray)
+                GroupTabs(all)
+                Text("Mỗi người nhận được 1 mẫu ngẫu nhiên trong các mẫu đã chọn của tab \"${Tpl.GROUPS[group]}\". Nội dung hiện tại sẽ bị thay.",
+                    fontSize = 12.sp, color = Color.Gray)
                 LazyColumn {
                     items(templates) { t ->
                         Row(Modifier.fillMaxWidth().clickable { if (t.name in chosen) chosen.remove(t.name) else chosen.add(t.name) },
@@ -609,6 +629,7 @@ private fun RandomDialog(count: Int, onDismiss: () -> Unit, onApply: (List<Templ
 @Composable
 private fun TemplatesScreen(onBack: () -> Unit, onPopup: (Popup) -> Unit) {
     val templates by AppState.templates.collectAsState()
+    val group by AppState.currentGroup.collectAsState()
     val rows by AppState.rows.collectAsState()
     var editIndex by remember { mutableStateOf<Int?>(null) }   // -1 = thêm mới
     var deleteIndex by remember { mutableStateOf<Int?>(null) }
@@ -626,17 +647,19 @@ private fun TemplatesScreen(onBack: () -> Unit, onPopup: (Popup) -> Unit) {
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Text("Khi import, ô Nội dung trống sẽ tự gán mẫu theo số ngày quá hạn:\n" +
-                    "< 0: VPB - Nhắc trước hạn · 0: VPB - Thông báo đến hạn · 1–10: VPB - Quá hạn 1-10 ngày · " +
-                    "11–30: VPB - Cảnh báo quá hạn · 31–90: VPB - Quá hạn ảnh hưởng tín dụng · > 90: VPB - Thông báo cuối\n" +
-                    "(giữ đúng tên mẫu để tự gán hoạt động; xóa mẫu VPB thì dùng mẫu cũ cùng mức)", fontSize = 12.sp, color = Color.Gray)
+                    "< 0: Nhắc trước hạn · 0: Đến hạn hôm nay · > 0: Thông báo ngắn\n" +
+                    "(giữ đúng tên mẫu để tự gán hoạt động; tin luôn gửi không dấu)", fontSize = 12.sp, color = Color.Gray)
+                GroupTabs(templates)
             }
-            items(templates.size) { i ->
+            items(templates.indices.filter { templates[it].group == group }) { i ->
                 val t = templates[i]
+                val (worstChars, worstParts) = Tpl.worstCaseInfo(t.text)
                 Card(Modifier.fillMaxWidth().clickable { editIndex = i }) {
                     Column(Modifier.padding(12.dp)) {
                         Text(t.name, fontWeight = FontWeight.SemiBold)
                         Text(t.text, fontSize = 13.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        Text(Tpl.smsInfoText(Tpl.fill(t.text) { n -> sample?.value(n) ?: Tpl.sampleValue(n) }), fontSize = 11.sp, color = Color.Gray)
+                        Text(Tpl.smsInfoText(Tpl.renderMessage(t.text) { n -> sample?.value(n) ?: Tpl.sampleValue(n) }), fontSize = 11.sp, color = Color.Gray)
+                        if (worstParts > 1) Text("⚠ Tên/số tiền dài nhất: $worstChars ký tự = $worstParts tin", fontSize = 11.sp, color = AMBER)
                         Row {
                             Spacer(Modifier.weight(1f))
                             TextButton(onClick = { editIndex = i }) { Text("Sửa") }
@@ -651,7 +674,7 @@ private fun TemplatesScreen(onBack: () -> Unit, onPopup: (Popup) -> Unit) {
     editIndex?.let { i ->
         val t = templates.getOrNull(i)
         MessageDialog(
-            title = if (t == null) "Thêm mẫu" else "Sửa mẫu",
+            title = if (t == null) "Thêm mẫu (${Tpl.GROUPS[group]})" else "Sửa mẫu",
             initialName = t?.name ?: "",
             initialText = t?.text ?: "",
             customer = sample,
@@ -660,7 +683,7 @@ private fun TemplatesScreen(onBack: () -> Unit, onPopup: (Popup) -> Unit) {
                 if (templates.withIndex().any { (j, x) -> j != i && Tpl.norm(x.name) == Tpl.norm(name) }) false
                 else {
                     val list = templates.toMutableList()
-                    if (t == null) list.add(Template(name, text)) else list[i] = Template(name, text)
+                    if (t == null) list.add(Template(name, text, group)) else list[i] = t.copy(name = name, text = text)
                     AppState.saveTemplates(list)
                     editIndex = null
                     true
@@ -714,6 +737,19 @@ private fun HistoryScreen(onBack: () -> Unit) {
                         .takeIf { h.optString("status") !in Status.SUCCESS }?.let { Text("Lý do: " + it.joinToString(" · "), fontSize = 11.sp, color = RED) }
                 }
             }
+        }
+    }
+}
+
+/** 2 tab nhóm mẫu "Bình thường" / "Gay gắt" (dùng chung cho màn Mẫu tin, Gán mẫu, Random). */
+@Composable
+private fun GroupTabs(templates: List<Template>) {
+    val group by AppState.currentGroup.collectAsState()
+    val keys = Tpl.GROUPS.keys.toList()
+    TabRow(selectedTabIndex = keys.indexOf(group).coerceAtLeast(0)) {
+        keys.forEach { k ->
+            Tab(selected = k == group, onClick = { AppState.currentGroup.value = k },
+                text = { Text("${Tpl.GROUPS[k]} (${templates.count { it.group == k }})") })
         }
     }
 }

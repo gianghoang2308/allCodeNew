@@ -110,6 +110,8 @@ def last_seen_text(device: dict) -> str:
         t = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
         return ""
+    if t.tzinfo is None:   # máy chủ trả giờ không kèm múi giờ -> coi là UTC (tránh lỗi trừ giờ có/không múi giờ)
+        t = t.replace(tzinfo=timezone.utc)
     mins = int((datetime.now(timezone.utc) - t).total_seconds() // 60)
     if mins < 2:
         return "vừa hoạt động"

@@ -19,6 +19,7 @@ PROFILES_SUBDIR = "zalo_profiles"               # profile của các tài khoả
 ACCOUNTS_FILE = BASE_DIR / "accounts.json"     # danh sách tài khoản (tên tab -> thư mục profile)
 DEFAULT_ACCOUNT_COUNT = 5    # số tài khoản có sẵn khi mở tool (thiếu thì tự thêm ô trống)
 TEMPLATES_FILE = BASE_DIR / "templates.json"   # mẫu nội dung tin nhắn ở cột phải
+UI_SETTINGS_FILE = BASE_DIR / "ui_settings.json"   # tùy chọn giao diện (sáng/tối)
 LOG_FILE = BASE_DIR / "zalo_sender.log"
 EXPORT_DIR = BASE_DIR / "File Excel"           # nơi lưu file khi bấm "Xuất Excel"
 EXPORT_NAME_FORMAT = "%d-%m-%y_%H-%M-%S"       # Windows không cho "/" và ":" trong tên file
@@ -34,6 +35,7 @@ LEGACY_LICENSE_FILE = BASE_DIR / "license.json"      # vị trí cũ, tự chuy�
 LICENSE_TIMEOUT = 10                       # giây chờ server trả lời
 LICENSE_CACHE_HOURS = 24                   # trong 24h kể từ lần verify thành công thì dùng cache, không gọi server
 LICENSE_OFFLINE_HOURS = 72                 # quá hạn cache mà mất mạng vẫn dùng được tới 72h kể từ lần verify gần nhất
+LICENSE_RETRY_OFFLINE_SECONDS = 300        # vừa mất mạng -> 5 phút sau mới gọi lại server bản quyền
 LICENSE_RECHECK_MS = 60 * 60 * 1000        # đang mở tool thì mỗi giờ xem cache hết hạn chưa (chỉ gọi server khi hết)
 DEFAULT_HEADLESS = True   # gửi tin bằng trình duyệt chạy ẩn; tự hiện cửa sổ khi cần quét QR
 

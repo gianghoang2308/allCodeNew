@@ -69,9 +69,6 @@ object Tpl {
         EmailTemplate("Thông báo cuối",
             "Thông báo lần cuối về nghĩa vụ thanh toán - hợp đồng {mahd}",
             "Kính gửi Quý khách {hoten},\n\nChúng tôi đã nhiều lần thông báo về khoản thanh toán quá hạn của hợp đồng số {mahd} (hạn thanh toán {han}, số tiền {sotien} đồng) nhưng chưa nhận được phản hồi.\n\nKính đề nghị Quý khách liên hệ và thực hiện nghĩa vụ thanh toán theo hợp đồng. Trường hợp không nhận được phản hồi, chúng tôi buộc phải xử lý khoản nợ theo các điều khoản của hợp đồng đã ký và quy định của pháp luật.\n\nNếu Quý khách đã thanh toán, xin vui lòng bỏ qua thông báo này.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("Cảm ơn đã thanh toán",
-            "Xác nhận thanh toán hợp đồng {mahd}",
-            "Kính gửi Quý khách {hoten},\n\nChúng tôi đã nhận được khoản thanh toán cho hợp đồng số {mahd}. Xin chân thành cảm ơn Quý khách và chúc Quý khách nhiều sức khỏe, thành công.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
         EmailTemplate("Quá hạn 1-10 ngày",
             "Nhắc thanh toán khoản quá hạn - hợp đồng {mahd}",
             "Kính gửi Quý khách {hoten},\n\nHợp đồng số {mahd} của Quý khách hiện đã quá hạn thanh toán {songay} ngày, số tiền cần thanh toán là {sotien} đồng.\n\nQuý khách vui lòng thanh toán sớm để tránh phát sinh phí phạt và lãi chậm trả theo hợp đồng.\n\nNếu Quý khách đã thanh toán, xin vui lòng bỏ qua thông báo này.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
@@ -126,10 +123,10 @@ object Tpl {
         EmailTemplate("VPB - Thanh toán một phần",
             "Ghi nhận thanh toán một phần - hợp đồng {mahd}",
             "Ông/Bà {hoten}, đã ghi nhận một phần thanh toán hợp đồng {mahd}. Số tiền còn lại {sotien} VNĐ cần được thanh toán sớm để chấm dứt tình trạng quá hạn."),
-        EmailTemplate("VPB - Xác nhận đã thanh toán",
-            "Xác nhận thanh toán - hợp đồng {mahd}",
-            "Ông/Bà {hoten}, đã ghi nhận thanh toán hợp đồng {mahd}. Cảm ơn Quý khách đã hợp tác."),
     )
+
+    /** Mẫu cảm ơn đã thanh toán đã bỏ: xóa luôn khỏi file mẫu đã lưu khi đọc. */
+    val REMOVED_TEMPLATES = setOf("Cảm ơn đã thanh toán", "VPB - Xác nhận đã thanh toán")
 
     private val SPACES = Regex("\\s+")
     fun norm(value: String?): String = (value ?: "").lowercase().trim().split(SPACES).filter { it.isNotEmpty() }.joinToString(" ")
@@ -145,7 +142,8 @@ object Tpl {
     /** 2000000 / 2000000.0 -> 2.000.000; 528.97 -> 529. Ô đã định dạng sẵn (2.000.000) giữ nguyên. */
     fun formatMoney(text: String): String {
         val t = text.trim()
-        if (!Regex("""\d+(\.\d{1,2}|\.\d{4,}|\.0+)?""").matches(t)) return text
+        // Không nhận ".000": "500.000" là ô chữ đã định dạng (500 nghìn), không phải số thập phân 500.0
+        if (!Regex("""\d+(\.\d{1,2}|\.\d{4,})?""").matches(t)) return text
         val n = java.math.BigDecimal(t).setScale(0, java.math.RoundingMode.HALF_UP).toPlainString()
         return n.reversed().chunked(3).joinToString(".").reversed()
     }

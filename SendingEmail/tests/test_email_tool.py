@@ -1,0 +1,279 @@
+import json
+import smtplib
+from types import SimpleNamespace
+
+import pytest
+
+import app_gui_pro as app
+import email_templates as et
+import smtp_settings
+
+TPLS = et._defaults()
+
+
+def rows_with(*data, header=("Email", "Họ tên", "Mã hợp đồng", "Số tiền", "Số ngày quá hạn", "Nội dung", "Trạng thái")):
+    return [list(header), *[list(d) for d in data]]
+
+
+def test_parse_excel_aliases_and_marks():
+    parsed = app.parse_excel_rows(rows_with(
+        ["A@X.COM", "An", "H1", 2000000, 5, None, None],
+        ["b@x.com", "Binh", "H2", "1.000", -2, "Nhắc trước hạn", "Đã gửi"],
+        ["bad-email", "C", "H3", 1, 0, "Nội dung riêng {hoten}", None],
+        [None, None, None, None, None, None, None],
+    ), TPLS)
+    data, chips, auto = parsed
+    assert len(data) == 3
+    a, b, c = data
+    assert a["email"] == "a@x.com" and a["sotien"] == "2.000.000" and a["selected"]
+    assert a["tpl"]["name"] == "VPB - Quá hạn 1-10 ngày"
+    assert b["status"] == "Thành công" and not b["selected"] and b["tpl"]["name"] == "Nhắc trước hạn"
+    assert c["status"] == "Lỗi Email" and not c["selected"] and c["tpl"]["name"] == app.CUSTOM_NAME
+    assert auto == 2
+    assert app.eligible_email_rows(data) == [a]
+
+
+def test_parse_missing_email_column():
+    assert app.parse_excel_rows([["Họ tên"], ["A"]], TPLS) is None
+
+
+def test_parse_phone_leading_zero_and_extra_columns():
+    data, chips, _ = app.parse_excel_rows(
+        [["Email", "Họ tên", "Số điện thoại", "Địa chỉ"], ["a@b.co", "A", 912345678, "HN"]], TPLS)
+    assert data[0]["fields"]["sdt"] == "0912345678"
+    assert ("Địa chỉ", "Địa chỉ") in chips
+    assert app.row_value(data[0], "Địa chỉ") == "HN"
+
+
+def test_export_rows():
+    data, _, _ = app.parse_excel_rows(rows_with(["a@b.co", "An", "H1", 100, 5, None, None]), TPLS)
+    data[0]["status"] = "Thành công"
+    out = app.export_rows(data)
+    assert out[0] == et.EXPORT_HEADER
+    assert out[1][0] == "An" and out[1][-1] == "Đã gửi" and "H1" in out[1][7]
+
+
+def test_render_html_escapes_values():
+    tpl = {"name": "x", "subject": "s", "text": "Chao {hoten}", "html": False}
+    html = et.render_html(tpl, {"hoten": "<b>A</b>"}.get)
+    assert "&lt;b&gt;A&lt;/b&gt;" in html
+
+
+def test_template_for_days():
+    assert et.template_for_days(-1, TPLS)["name"] == "VPB - Nhắc trước hạn"
+    assert et.template_for_days(0, TPLS)["name"] == "VPB - Thông báo đến hạn"
+    assert et.template_for_days(45, TPLS)["name"] == "VPB - Quá hạn ảnh hưởng tín dụng"
+    assert et.template_for_days(200, TPLS)["name"] == "VPB - Thông báo cuối"
+    assert et.template_for_days(None, TPLS) is None
+
+
+# ---------------------------------------------------------------- gửi (SMTP giả)
+class FakeSMTP:
+    def __init__(self, plan=None, log=None):
+        self.plan = list(plan or [])   # mỗi phần tử: None = gửi được, Exception = lỗi
+        self.sent = [] if log is None else log
+        self.closed = False
+
+    def send_message(self, msg):
+        if self.closed:
+            raise smtplib.SMTPServerDisconnected("closed")
+        res = self.plan.pop(0) if self.plan else None
+        if isinstance(res, Exception):
+            if isinstance(res, smtplib.SMTPServerDisconnected):
+                self.closed = True
+            raise res
+        self.sent.append(msg)
+        if res == "drop":   # gửi được, rồi Gmail ngắt phiên lúc chờ thư sau (idle)
+            self.closed = True
+
+    def noop(self):
+        if self.closed:
+            raise smtplib.SMTPServerDisconnected("closed")
+        return 250, b"OK"
+
+    def quit(self):
+        if self.closed:
+            raise smtplib.SMTPServerDisconnected("closed")
+        self.closed = True
+
+    def close(self):
+        self.closed = True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        try:
+            self.quit()
+        except smtplib.SMTPServerDisconnected:
+            pass
+        self.close()
+
+
+def fake_app(rows):
+    return SimpleNamespace(data_rows=rows, stop_flag=False, is_running=True, statuses=[],
+                           set_status=lambda text, color="gray": None,
+                           after=lambda ms, fn=None: None, refresh_rows=lambda idx: None,
+                           btn_send=None, btn_stop=None)
+
+
+def make_rows(n):
+    data, _, _ = app.parse_excel_rows(rows_with(*[[f"k{i}@x.com", f"K{i}", f"H{i}", 100, 5, None, None]
+                                                 for i in range(n)]), TPLS)
+    return data
+
+
+@pytest.fixture
+def smtp(monkeypatch):
+    monkeypatch.setattr(smtp_settings, "load", lambda: {"user": "me@gmail.com", "password": "pw", "from_name": "Ke toan"})
+    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    state = {"servers": [], "log": [], "plans": []}
+
+    def connect(user, password):
+        if state["plans"] and isinstance(state["plans"][0], Exception):
+            raise state["plans"].pop(0)
+        s = FakeSMTP(state["plans"].pop(0) if state["plans"] else None, state["log"])
+        state["servers"].append(s)
+        return s
+    monkeypatch.setattr(smtp_settings, "connect", connect)
+    return state
+
+
+def test_send_all_ok(smtp):
+    rows = make_rows(3)
+    fa = fake_app(rows)
+    app.EmailAppPro.process_sending(fa, rows, 2)
+    assert [r["status"] for r in rows] == ["Thành công"] * 3
+    msg = smtp["log"][0]
+    assert msg["To"] == "k0@x.com" and "Ke toan" in msg["From"] and msg.is_multipart()
+    assert fa.is_running is False
+
+
+def test_one_failure_does_not_stop(smtp):
+    smtp["plans"] = [[None, smtplib.SMTPRecipientsRefused({"k1@x.com": (550, b"no")}), None]]
+    rows = make_rows(3)
+    app.EmailAppPro.process_sending(fake_app(rows), rows, 0)
+    assert [r["status"] for r in rows] == ["Thành công", "Thất bại", "Thành công"]
+    # dòng thất bại vẫn được chọn -> bấm Gửi lần nữa gửi lại đúng dòng đó
+    assert app.eligible_email_rows(rows) == [rows[1]]
+
+
+def test_reconnect_after_idle_disconnect(smtp):
+    """Gmail ngắt phiên lúc chờ giữa 2 thư -> phát hiện trước khi gửi, kết nối lại, không thư nào Thất bại."""
+    smtp["plans"] = [[None, "drop"], None]
+    rows = make_rows(4)
+    app.EmailAppPro.process_sending(fake_app(rows), rows, 0)
+    assert [r["status"] for r in rows] == ["Thành công"] * 4
+    assert len(smtp["servers"]) == 2 and len(smtp["log"]) == 4
+
+
+def test_disconnect_during_send_not_resent(smtp):
+    """Mất kết nối ngay lúc gửi (Gmail có thể đã nhận thư) -> không tự gửi lại thư đó, thư sau vẫn gửi tiếp."""
+    smtp["plans"] = [[None, smtplib.SMTPServerDisconnected("Connection unexpectedly closed")], None]
+    rows = make_rows(4)
+    app.EmailAppPro.process_sending(fake_app(rows), rows, 0)
+    assert [r["status"] for r in rows] == ["Thành công", "Thất bại", "Thành công", "Thành công"]
+    assert len(smtp["servers"]) == 2 and len(smtp["log"]) == 3
+
+
+def test_reconnect_failure_stops(smtp):
+    smtp["plans"] = [[smtplib.SMTPServerDisconnected("closed")], OSError("network down")]
+    rows = make_rows(3)
+    fa = fake_app(rows)
+    app.EmailAppPro.process_sending(fa, rows, 0)
+    assert rows[0]["status"] == "Thất bại"
+    assert [r["status"] for r in rows[1:]] == ["Chưa gửi", "Chưa gửi"]
+    assert fa.stop_flag is True and fa.is_running is False
+
+
+def test_auth_error(smtp):
+    smtp["plans"] = [smtplib.SMTPAuthenticationError(535, b"bad")]
+    rows = make_rows(2)
+    fa = fake_app(rows)
+    app.EmailAppPro.process_sending(fa, rows, 0)
+    assert [r["status"] for r in rows] == ["Chưa gửi"] * 2
+    assert fa.stop_flag is True and fa.is_running is False
+
+
+def test_stop_flag(smtp):
+    rows = make_rows(3)
+    fa = fake_app(rows)
+    real = FakeSMTP.send_message
+
+    def send_then_stop(self, msg):
+        real(self, msg)
+        fa.stop_flag = True
+    FakeSMTP.send_message = send_then_stop
+    try:
+        app.EmailAppPro.process_sending(fa, rows, 5)
+    finally:
+        FakeSMTP.send_message = real
+    assert [r["status"] for r in rows] == ["Thành công", "Chưa gửi", "Chưa gửi"]
+
+
+def test_no_delay_after_last_email(smtp, monkeypatch):
+    slept = []
+    monkeypatch.setattr(app.time, "sleep", lambda s: slept.append(s))
+    rows = make_rows(2)
+    app.EmailAppPro.process_sending(fake_app(rows), rows, 3)
+    assert len(slept) == 3   # chỉ chờ giữa 2 email, không chờ thêm sau email cuối
+
+
+def test_bad_subject_only_fails_that_row(smtp):
+    rows = make_rows(2)
+    rows[0]["tpl"] = dict(rows[0]["tpl"], subject="Bad\r\nBcc: evil@x.com {hoten}")
+    app.EmailAppPro.process_sending(fake_app(rows), rows, 0)
+    assert rows[1]["status"] == "Thành công"
+    assert all("evil" not in (m.get("Bcc") or "") for m in smtp["log"])
+
+
+def test_gui_smoke_withdrawn(monkeypatch, tmp_path):
+    """Dựng cửa sổ chính (ẩn ngay, không mainloop) để kiểm tra bảng / áp dụng mẫu / xuất Excel."""
+    monkeypatch.setattr(smtp_settings, "load", lambda: {"user": "", "password": "", "from_name": ""})
+    monkeypatch.setattr(et, "TEMPLATES_FILE", tmp_path / "t.json")
+    shown = []
+    for name in ("showinfo", "showwarning", "showerror"):
+        monkeypatch.setattr(app.messagebox, name, lambda *a, n=name, **k: shown.append((n, a)))
+    monkeypatch.setattr(app.messagebox, "askyesno", lambda *a, **k: True)
+    try:
+        w = app.EmailAppPro()
+    except Exception as e:   # máy không có màn hình
+        pytest.skip(f"Tk không khởi tạo được: {e}")
+    try:
+        w.withdraw()
+        w.data_rows = make_rows(3)
+        w.update_table()
+        assert len(w.tree.get_children()) == 3
+        w.tree.selection_set("0")
+        w.update()
+        tpl = next(t for t in w.template_panel.templates if t["name"] == "Thông báo cuối")
+        w.apply_template(tpl)
+        assert w.data_rows[0]["tpl"]["name"] == "Thông báo cuối"
+        assert w.tree.selection() == ("1",)   # chuyển sang khách kế tiếp
+        w.search_var.set("k2@")
+        assert w.tree.get_children() == ("2",)
+        # xuất Excel vào file đang bị khóa -> báo lỗi, không văng exception
+        monkeypatch.setattr(app.filedialog, "asksaveasfilename", lambda **k: str(tmp_path / "out.xlsx"))
+        w.export_excel()
+        assert (tmp_path / "out.xlsx").exists() and shown[-1][0] == "showinfo"
+        monkeypatch.setattr(app.filedialog, "asksaveasfilename", lambda **k: str(tmp_path / "nodir" / "x" / "out.xlsx"))
+        w.export_excel()
+        assert shown[-1][0] == "showerror"
+    finally:
+        w.destroy()
+
+
+def test_thank_you_templates_removed(monkeypatch, tmp_path):
+    """Mẫu cảm ơn đã thanh toán: không còn trong mẫu mặc định, và bị lọc khỏi file mẫu đã lưu."""
+    assert not any(t["name"] in et.REMOVED_TEMPLATES for t in et.DEFAULT_TEMPLATES)
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps([{"name": n, "subject": "s", "text": "x"} for n in
+                             ["Nhắc trước hạn", "Cảm ơn đã thanh toán", "VPB - Xác nhận đã thanh toán"]]),
+                 encoding="utf-8")
+    monkeypatch.setattr(et, "TEMPLATES_FILE", f)
+    assert [t["name"] for t in et.load()] == ["Nhắc trước hạn"]
+
+
+def test_format_money_keeps_preformatted_thousands():
+    assert et.format_money("2000000.0") == "2.000.000"
+    assert et.format_money("500.000") == "500.000"   # ô chữ đã định dạng, không phải 500.0

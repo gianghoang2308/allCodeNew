@@ -78,6 +78,14 @@ Vite proxy `/api` → `http://127.0.0.1:8000`. Khi deploy riêng, build với `V
 
 Database giữ trên Supabase. Frontend + backend đóng chung 1 Docker image (`Admin/Dockerfile`): backend FastAPI phục vụ luôn trang React đã build → cùng 1 domain, không cần `VITE_API_URL`/CORS.
 
+**Mô hình đang dùng: 1 dịch vụ duy nhất.** Tên miền `https://admintools.hostless.app` gắn vào dịch vụ Docker này
+(dịch vụ frontend tĩnh riêng trước đây bị bỏ — nó build không có `VITE_API_URL` nên gọi `/api` vào chính trang tĩnh → lỗi 405).
+Trong container:
+- `/` và mọi đường dẫn khác (vd link `/#reset-password=...`) → `index.html` (không cache, deploy bản mới là có ngay); `/assets/*` → file JS/CSS có hash.
+- `/api/*` → API; đường dẫn `/api/...` không tồn tại luôn trả **404 JSON**, không bao giờ trả trang React.
+- `GET` và `HEAD` đều được trên `/` và `/api/health` (health check của host).
+- Frontend gọi API cùng domain (`VITE_API_URL` để trống trong Dockerfile).
+
 - **Repo**: `gianghoang2308/Admin`, nhánh `main` — **Build**: Dockerfile ở gốc repo (`Dockerfile`), build context = gốc repo
   (trong repo tổng `allCodeNew` thì là thư mục `Admin/`)
 - **Cổng**: `8000` (hoặc host tự cấp qua biến `PORT`) — **Health check**: `/api/health`
@@ -94,11 +102,22 @@ Database giữ trên Supabase. Frontend + backend đóng chung 1 Docker image (`
 | `DATABASE_URL` | URI Supabase **Session pooler** (cổng 5432), dạng `postgresql://postgres.<ref>:<mật khẩu>@<pooler-host>:5432/postgres` — copy nguyên từ Supabase, host tùy region/cluster (vd `aws-0-ap-southeast-1.pooler.supabase.com` hoặc `aws-1-...`); KHÔNG phải link `https://supabase.com/dashboard/...`; không dùng Direct connection (`db.xxx.supabase.co`, chỉ IPv6); mật khẩu có `@ # / :` phải URL-encode (`@` → `%40`) |
 | `JWT_SECRET` | chuỗi ngẫu nhiên dài, đặt 1 lần rồi không đổi |
 | `DEFAULT_ADMIN_PASSWORD` | mật khẩu Super Admin (chỉ dùng khi chưa có tài khoản `admin`) |
-| `FRONTEND_URL` | URL thật của app trên hostless, vd `https://admin.xxx.hostless.cloud` (link trong email quên MK) |
-| `CORS_ORIGINS` | cùng URL trên |
+| `FRONTEND_URL` | `https://admintools.hostless.app` — dùng tạo link trong email quên MK. Để mặc định (`localhost`) thì link hỏng; backend ghi cảnh báo lúc khởi động |
+| `CORS_ORIGINS` | `https://admintools.hostless.app` (cùng domain thì thực ra không cần CORS; nếu còn giữ domain `admintools-api...` thì thêm vào, cách nhau bằng dấu phẩy) |
 | `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` `SMTP_FROM_EMAIL` | vd Gmail: `smtp.gmail.com`, `465`, App Password |
 
+Biến `PORT`, `FORWARDED_ALLOW_IPS="*"`, `TRUSTED_PROXY_HOPS=1` đã đặt sẵn trong Dockerfile (IP cho rate limit lấy từ phần tử X-Forwarded-For do proxy hostless ghi) — không cần nhập lại.
+Tóm tắt biến cần nhập trên dashboard: `DATABASE_URL`, `JWT_SECRET`, `DEFAULT_ADMIN_PASSWORD`, `FRONTEND_URL`, `CORS_ORIGINS` (+ `SMTP_*` nếu dùng Quên mật khẩu).
+
 Thử trên máy (không cần Docker): `cd frontend && npm run build`, rồi `cd ../backend && set FRONTEND_DIST=../frontend/dist && python run.py` → mở http://localhost:8000.
+
+### Test backend
+SQLite chỉ dùng cho dev/test và phải bật rõ `ALLOW_SQLITE=1` (production bắt buộc PostgreSQL; SQLite không có trigger/RPC của Supabase).
+```bash
+cd backend
+.venv\Scripts\python -m pip install pytest httpx
+.venv\Scripts\python -m pytest tests     # dùng SQLite tạm, không đụng Supabase, không gửi email
+```
 
 Lấy `DATABASE_URL`: Supabase → nút **Connect** (hoặc Project Settings → Database) → **Connection string → URI** → chọn **Session pooler**. Thiếu SMTP thì chức năng *Quên mật khẩu* không gửi được email (backend chỉ ghi cảnh báo). Supabase Free tạm dừng project sau 7 ngày không có truy cập.
 

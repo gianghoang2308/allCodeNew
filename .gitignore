@@ -12,3 +12,7 @@ license.json
 *.db
 test_run_report.txt
 release/
+Install/
+.kotlin/
+logs/
+.claude/settings.local.json

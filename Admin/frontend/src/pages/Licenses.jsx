@@ -374,11 +374,12 @@ function CreatedModal({ keys, onClose }) {
 }
 
 function EditModal({ license, onClose, onSaved }) {
+  const initialExpiry = toLocalInput(license.expires_at)
   const [form, setForm] = useState({
     plan: license.plan,
     user_id: String(license.user.id),
     note: license.note || '',
-    expires_at: toLocalInput(license.expires_at),
+    expires_at: initialExpiry,
     permanent: !license.expires_at,
   })
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
@@ -388,8 +389,10 @@ function EditModal({ license, onClose, onSaved }) {
       plan: single ? null : form.plan,
       user_id: Number(form.user_id),
       note: form.note,
-      expires_at: form.permanent ? null : fromLocalInput(form.expires_at),
-      clear_expiry: form.permanent,
+      // Chi gui han moi khi admin thuc su doi (o nhap chi co den phut -> gui lai se cat mat giay
+      // va sinh log "Gia han" gia moi lan sua ghi chu)
+      expires_at: !form.permanent && form.expires_at !== initialExpiry ? fromLocalInput(form.expires_at) : null,
+      clear_expiry: form.permanent && !!license.expires_at,
     })
     onSaved()
   })

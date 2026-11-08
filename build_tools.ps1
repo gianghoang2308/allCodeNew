@@ -1,4 +1,4 @@
-# Dong goi 3 tool thanh exe (PyInstaller onedir) + nen zip vao D:\allCode\release\
+# Dong goi 3 tool thanh exe (PyInstaller onedir) + nen zip vao D:\allCode\Install\
 #   powershell -ExecutionPolicy Bypass -File build_tools.ps1 [-Only Zalo,Email,SMS]
 # Moi zip giai nen ra 1 thu muc, chay file .exe ben trong. Khong dong goi du lieu ca nhan
 # (.env, accounts.json, zalo_profiles, license.json, mau tin nhan).
@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
-$release = Join-Path $root "release"
+$release = Join-Path $root "Install"
 New-Item -ItemType Directory -Force $release | Out-Null
 
 function Build($dir, $spec, $outName) {
@@ -42,11 +42,11 @@ if ($Only -contains "Email") {
 }
 
 if ($Only -contains "SMS") {
-    # Gui SMS qua app SMS Gateway tren dien thoai -> khong dong goi KDE Connect nua.
-    # Tat chuong trinh dang chay tu ban build cu (vd KDE Connect cu) de PyInstaller xoa duoc dist\SMSTool
-    $smsDir = Join-Path $root "sms_excel_kdeconnect"
+    # Gui SMS qua app SMS Gateway tren dien thoai.
+    # Tat chuong trinh dang chay tu ban build cu de PyInstaller xoa duoc dist\SMSTool
+    $smsDir = Join-Path $root "sms_gateway_tool"
     Get-Process | Where-Object { $_.Path -like "$smsDir\dist\*" } | Stop-Process -Force
     Start-Sleep 2
-    $out = Build "sms_excel_kdeconnect" "spamSMS.spec" "SMSTool"
+    $out = Build "sms_gateway_tool" "spamSMS.spec" "SMSTool"
     Zip $out "SMSTool"
 }

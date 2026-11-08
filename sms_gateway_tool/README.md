@@ -1,6 +1,6 @@
 # SMS Excel • SMS Gateway (Windows 11)
 
-Gửi SMS bằng SIM điện thoại Android qua app **SMS Gateway for Android** (https://sms-gate.app): điện thoại và máy tính **không cần chung Wi-Fi**, ở đâu cũng được, chỉ cần có Internet. Bản cũ dùng KDE Connect (cùng Wi-Fi) được lưu ở `release/SMSTool_KDEConnect.zip`.
+Gửi SMS bằng SIM điện thoại Android qua app **SMS Gateway for Android** (https://sms-gate.app): điện thoại và máy tính **không cần chung Wi-Fi**, ở đâu cũng được, chỉ cần có Internet.
 
 ## Tính năng hiện có
 - Ứng dụng desktop Python/PySide6.

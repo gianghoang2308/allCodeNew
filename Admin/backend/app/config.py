@@ -21,8 +21,10 @@ def _require_env(name: str, default: str | None = None) -> str:
 # PostgreSQL (Supabase: Connect -> Connection string -> URI -> Session pooler)
 # Prefer an env file; a local SQLite fallback is allowed only for development.
 DATABASE_URL = _require_env("DATABASE_URL").strip()
-if not DATABASE_URL.startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
-    raise RuntimeError("DATABASE_URL must point to PostgreSQL; SQLite is not supported.")
+# SQLite chi dung cho dev/test (khong co trigger/RPC cua Supabase) va phai bat ro rang ALLOW_SQLITE=1
+_ALLOW_SQLITE = os.getenv("ALLOW_SQLITE", "") == "1" and DATABASE_URL.startswith("sqlite")
+if not _ALLOW_SQLITE and not DATABASE_URL.startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
+    raise RuntimeError("DATABASE_URL must point to PostgreSQL (SQLite only for dev/test with ALLOW_SQLITE=1).")
 # Supabase uses postgres:// or postgresql://; normalize for psycopg 3.
 for _prefix in ("postgres://", "postgresql://"):
     if DATABASE_URL.startswith(_prefix):

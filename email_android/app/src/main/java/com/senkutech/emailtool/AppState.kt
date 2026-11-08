@@ -200,6 +200,7 @@ object AppState {
         val arr = JSONArray(templatesFile.readText())
         (0 until arr.length()).map { arr.getJSONObject(it) }
             .map { EmailTemplate(it.getString("name"), it.optString("subject"), it.getString("text"), it.optBoolean("html")) }
+            .filter { it.name !in Tpl.REMOVED_TEMPLATES }
             .ifEmpty { Tpl.DEFAULT_TEMPLATES }
     } catch (e: Exception) {
         Tpl.DEFAULT_TEMPLATES

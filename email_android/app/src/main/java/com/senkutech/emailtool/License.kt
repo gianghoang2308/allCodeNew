@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
+import org.json.JSONException
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -21,7 +23,8 @@ import java.time.format.DateTimeFormatter
  * Gọi Supabase RPC activate_product_license / verify_product_license, cache kết quả 24h, mất mạng dùng tiếp tới 72h.
  */
 open class LicenseException(message: String, val code: String = "ERROR", var expiresAt: String? = null) : Exception(message)
-class LicenseNetworkException(message: String) : LicenseException(message, "NETWORK")
+/** Không kết nối được server bản quyền (busy = có kết nối nhưng máy chủ lỗi / bảo trì / quá tải). */
+class LicenseNetworkException(message: String, val busy: Boolean = false) : LicenseException(message, "NETWORK")
 
 data class LicenseInfo(val key: String, val json: JSONObject, val offline: Boolean = false) {
     val expiresAt: String? get() = json.optString("expires_at").takeIf { it.isNotEmpty() && it != "null" }
@@ -35,6 +38,9 @@ class LicenseClient(context: Context) {
         private const val PRODUCT = "email_mobile"   // key Email điện thoại (khác key Email máy tính, không dùng lẫn)
         private const val CACHE_HOURS = 24L
         private const val OFFLINE_HOURS = 72L
+        private const val RETRY_OFFLINE_SECONDS = 300L   // vừa mất mạng -> 5 phút sau mới gọi lại server (bấm Gửi không bị treo 10s mỗi lần)
+        /** System.nanoTime(): trước mốc này dùng luôn cache offline, không gọi server (dùng chung mọi LicenseClient trong app). */
+        @Volatile private var offlineUntil: Long? = null
         private const val SIGN_SALT = "spam-single-machine-v1"
         const val WARN_DAYS = 7
         private val FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
@@ -54,8 +60,40 @@ class LicenseClient(context: Context) {
             return maxOf(0, (sec + 86399) / 86400)
         }
 
+        /**
+         * Kết quả RPC -> JSON (valid = true) hoặc LicenseException (giống _call trong license_client.py):
+         * - HTTP lỗi: message PostgREST bắt đầu bằng DEVICE_LIMIT / MACHINE_LOCKED (trigger SQL) -> lỗi key đó;
+         *   401/403/408/429/5xx -> lỗi phía máy chủ, coi như mất mạng (dùng cache offline); mã khác -> HTTP_<mã>.
+         * - Trả về không phải JSON (Wi-Fi khách sạn / proxy chèn trang HTML) hoặc bị cắt giữa chừng -> lỗi mạng.
+         */
+        fun parseResponse(code: Int, body: String?): JSONObject {
+            if (code !in 200..299) {
+                val message = runCatching { (JSONTokener(body ?: "").nextValue() as? JSONObject)?.optString("message") }
+                    .getOrNull()?.takeIf { it != "null" } ?: ""
+                for (c in listOf("DEVICE_LIMIT", "MACHINE_LOCKED")) if (message.startsWith(c)) throw LicenseException(message, c)
+                if (code >= 500 || code in setOf(401, 403, 408, 429))
+                    throw LicenseNetworkException("Máy chủ bản quyền tạm thời không phản hồi đúng (mã $code). Thử lại sau.", busy = true)
+                throw LicenseException("Máy chủ bản quyền báo lỗi (mã $code)" + (if (message.isNotEmpty()) ": $message" else ""), "HTTP_$code")
+            }
+            val parsed = try {
+                JSONTokener(body ?: "").nextValue()
+            } catch (e: JSONException) {
+                null
+            }
+            if (parsed == null || (parsed is String && !(body ?: "").trim().startsWith('"')))
+                throw LicenseNetworkException("Máy chủ bản quyền trả về dữ liệu lỗi (mạng bị chặn hoặc chập chờn). Kiểm tra mạng rồi thử lại.")
+            val data = parsed as? JSONObject ?: JSONObject()
+            if (data.opt("valid") != true) {
+                throw LicenseException(data.optString("message").takeIf { it.isNotEmpty() && it != "null" } ?: "Key không hợp lệ",
+                    data.optString("code").takeIf { it.isNotEmpty() && it != "null" } ?: "ERROR")
+            }
+            return data
+        }
+
+        /** Key chi gom 0-9 A-F. Ban phim Telex co the gop "DD"/"AA"/"EE" thanh Đ/Â/Ê -> tach lai. */
         fun normalizeKey(key: String): String =
-            key.uppercase().filter { it.isLetterOrDigit() }.take(16).chunked(4).joinToString("-")
+            key.uppercase().replace("Đ", "DD").replace("Â", "AA").replace("Ê", "EE")
+                .filter { it.isLetterOrDigit() }.take(16).chunked(4).joinToString("-")
 
         fun errorPopup(e: LicenseException, machineId: String): Pair<String, String> = when (e.code) {
             "NOT_FOUND", "INVALID_INPUT" -> "Sai License Key" to
@@ -71,7 +109,8 @@ class LicenseClient(context: Context) {
             "REVOKED" -> "Key đã bị thu hồi" to "Key đã bị thu hồi và không dùng được nữa. Vui lòng mua key mới."
             "USER_BLOCKED" -> "Tài khoản bị khóa" to "Tài khoản khách hàng của key này đã bị khóa. Vui lòng liên hệ người bán."
             "NOT_ACTIVATED" -> "Cần kích hoạt lại" to "Máy này chưa được kích hoạt key. Vui lòng nhập lại key."
-            "NETWORK" -> "Không kết nối được máy chủ" to (e.message ?: "")
+            "NETWORK" -> (if ((e as? LicenseNetworkException)?.busy == true) "Máy chủ bản quyền đang bận" else "Không kết nối được máy chủ") to
+                (e.message ?: "")
             else -> "Lỗi bản quyền" to (e.message ?: "")
         }
     }
@@ -95,7 +134,6 @@ class LicenseClient(context: Context) {
     private fun sha256(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private fun call(fn: String, params: JSONObject): JSONObject {
-        val data: JSONObject
         try {
             val conn = URL("$SUPABASE_URL/rest/v1/rpc/$fn").openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
@@ -105,11 +143,19 @@ class LicenseClient(context: Context) {
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("apikey", SUPABASE_KEY)
             conn.outputStream.use { it.write(params.toString().toByteArray()) }
-            val code = conn.responseCode
-            if (code >= 500 || code == 429)   // máy chủ bảo trì / quá tải: coi như mất mạng tạm thời (dùng tiếp 72h)
-                throw LicenseNetworkException("Máy chủ bản quyền đang bận hoặc bảo trì (mã $code). Thử lại sau.")
-            if (code !in 200..299) throw LicenseException("Máy chủ bản quyền báo lỗi (mã $code)", "HTTP_$code")
-            data = JSONObject(conn.inputStream.bufferedReader().readText())
+            try {
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = try {
+                    stream?.bufferedReader()?.use { it.readText() }
+                } catch (e: IOException) {
+                    // bị cắt giữa chừng: thân lỗi HTTP thì bỏ qua (vẫn xét theo mã), thân 2xx thì là lỗi mạng
+                    if (code in 200..299) throw e else null
+                }
+                return parseResponse(code, body)
+            } finally {
+                conn.disconnect()
+            }
         } catch (e: LicenseException) {
             throw e
         } catch (e: IOException) {
@@ -117,10 +163,6 @@ class LicenseClient(context: Context) {
         } catch (e: Exception) {
             throw LicenseException("Máy chủ bản quyền trả dữ liệu lạ: ${e.message}")
         }
-        if (data.optBoolean("valid") != true) {
-            throw LicenseException(data.optString("message").ifEmpty { "Key không hợp lệ" }, data.optString("code").ifEmpty { "ERROR" })
-        }
-        return data
     }
 
     fun activate(rawKey: String): LicenseInfo {
@@ -172,9 +214,12 @@ class LicenseClient(context: Context) {
     fun check(event: String = "verify"): LicenseInfo? {
         val key = savedKey() ?: return null
         usable(CACHE_HOURS)?.let { return it }
+        // cache quá hạn hoặc key đã hết hạn theo giờ máy -> hỏi server (hết hạn thì server trả EXPIRED)
+        if (offlineUntil?.let { System.nanoTime() - it < 0 } == true) usable(OFFLINE_HOURS)?.let { return it.copy(offline = true) }   // vừa mất mạng -> chưa gọi lại
         return try {
-            verify(key, event)
+            verify(key, event).also { offlineUntil = null }
         } catch (e: LicenseNetworkException) {
+            offlineUntil = System.nanoTime() + RETRY_OFFLINE_SECONDS * 1_000_000_000L
             usable(OFFLINE_HOURS)?.copy(offline = true) ?: throw e
         } catch (e: LicenseException) {
             e.expiresAt = e.expiresAt ?: runCatching { LicenseInfo(key, JSONObject(prefs.getString("info", "{}")!!)).expiresAt }.getOrNull()

@@ -2,6 +2,7 @@ package com.senkutech.emailtool
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +41,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +51,10 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // App luon dung nen sang -> ep icon thanh trang thai/dieu huong mau toi.
+        // Mac dinh enableEdgeToEdge() theo che do toi cua may -> icon trang tren nen trang, khong thay gio/pin.
+        val bars = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         AppState.init(this)
         val client = LicenseClient(this)
         setContent {
@@ -156,7 +161,10 @@ fun LicenseScreen(
         OutlinedTextField(
             value = key, onValueChange = { key = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("XXXX-XXXX-XXXX-XXXX") },
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+            // Kieu mat khau: ban phim tieng Viet (Telex/VNI) tat bo go o o nay, khong gop "DD" thanh "Đ".
+            // Chu van hien binh thuong vi khong dung PasswordVisualTransformation.
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters,
+                autoCorrect = false, keyboardType = KeyboardType.Password),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Mã máy: ${client.machineId}", fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.weight(1f))

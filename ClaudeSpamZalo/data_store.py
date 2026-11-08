@@ -38,7 +38,8 @@ def format_date(value: str) -> str:
 def format_money(value: str) -> str:
     """"2000000" / "2000000.0" -> "2.000.000". Ô đã có chữ/định dạng sẵn thì giữ nguyên."""
     t = value.strip()   # 528.97 -> 529; ô đã định dạng sẵn (2.000.000) giữ nguyên
-    if re.fullmatch(r'\d+(\.\d{1,2}|\.\d{4,}|\.0+)?', t):
+    # Không nhận ".000": "500.000" là ô chữ đã định dạng (500 nghìn), không phải số thập phân 500.0
+    if re.fullmatch(r'\d+(\.\d{1,2}|\.\d{4,})?', t):
         return f"{round(float(t)):,}".replace(",", ".")
     return value
 

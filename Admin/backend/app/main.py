@@ -1,3 +1,4 @@
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,6 +15,8 @@ from .models import Admin
 from .routers import admins, auth, licenses, users
 from .security import set_password
 
+log = logging.getLogger("uvicorn.error")
+
 
 def seed_default_admin() -> None:
     """Cau truc DB do supabase/migrations quan ly; o day chi tao Super Admin mac dinh neu chua co."""
@@ -27,8 +30,16 @@ def seed_default_admin() -> None:
             db.commit()
 
 
+def warn_insecure_config() -> None:
+    """FRONTEND_URL mac dinh la localhost -> link dat lai mat khau trong email se hong khi deploy that."""
+    if os.getenv("DEV", "") != "1" and any(h in config.FRONTEND_URL for h in ("://localhost", "://127.0.0.1")):
+        log.warning("FRONTEND_URL=%s dang tro ve localhost - link dat lai mat khau trong email se khong mo duoc. "
+                    "Hay dat bien moi truong FRONTEND_URL = dia chi trang admin that.", config.FRONTEND_URL)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    warn_insecure_config()
     seed_default_admin()
     yield
 
@@ -48,7 +59,8 @@ app.include_router(licenses.router)
 app.include_router(licenses.logs_router)
 
 
-@app.get("/api/health")
+# HEAD: health check / proxy cua host hay goi HEAD -> khong duoc tra 405
+@app.api_route("/api/health", methods=["GET", "HEAD"])
 def health():
     return {"ok": True}
 
@@ -59,11 +71,22 @@ _static = Path(os.getenv("FRONTEND_DIST", Path(__file__).resolve().parent.parent
 if _static.is_dir():
     app.mount("/assets", StaticFiles(directory=_static / "assets"), name="assets")
 
-    @app.get("/{path:path}", include_in_schema=False)
+    # /api/* khong ton tai -> luon 404 JSON (moi method), khong bao gio roi xuong trang React ben duoi
+    @app.api_route("/api/{rest:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+                   include_in_schema=False)
+    def api_not_found(rest: str):
+        raise HTTPException(404, "Not Found")
+
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     def spa(path: str):
-        if path.startswith("api/"):
+        if path == "api" or path.startswith("api/"):
             raise HTTPException(404, "Not Found")
         f = (_static / path).resolve()
         if path and f.is_file() and f.is_relative_to(_static.resolve()):
             return FileResponse(f)
-        return FileResponse(_static / "index.html")
+        # index.html khong cache: deploy ban moi la trinh duyet lay ngay (file trong /assets co hash nen cache duoc)
+        return FileResponse(_static / "index.html", headers={"Cache-Control": "no-cache"})
+else:
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    def root():
+        return {"ok": True, "app": config.APP_NAME}

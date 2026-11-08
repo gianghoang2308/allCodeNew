@@ -96,9 +96,10 @@ def get_current_admin(
     if creds is None:
         raise unauthorized
     try:
-        payload = jwt.decode(creds.credentials, config.JWT_SECRET, algorithms=["HS256"])
+        payload = jwt.decode(creds.credentials, config.JWT_SECRET, algorithms=["HS256"],
+                             options={"require": ["exp", "sub"]})
         admin_id = int(payload.get("sub", 0))
-    except (jwt.PyJWTError, ValueError):
+    except (jwt.PyJWTError, ValueError, TypeError):
         raise unauthorized
     admin = db.get(Admin, admin_id)
     # Token phat hanh truoc lan doi/dat lai mat khau gan nhat -> bi tu choi

@@ -66,7 +66,8 @@ object AppState {
     val chips = MutableStateFlow(Tpl.DEFAULT_CHIPS)
     val fileName = MutableStateFlow("")
     val templates = MutableStateFlow<List<Template>>(emptyList())
-    val noAccent = MutableStateFlow(false)
+    /** Tab mẫu đang mở ("normal" / "strict"): random chỉ lấy mẫu trong tab này, thêm mẫu thì vào nhóm này. */
+    val currentGroup = MutableStateFlow(Tpl.DEFAULT_GROUP)
     val sending = MutableStateFlow(false)
     val progress = MutableStateFlow(0 to 0)            // (đã xử lý, tổng)
     val finishedSummary = MutableStateFlow<String?>(null)
@@ -79,7 +80,6 @@ object AppState {
         if (::ctx.isInitialized) return
         ctx = context.applicationContext
         templates.value = loadTemplates()
-        noAccent.value = prefs.getBoolean("no_accent", false)
     }
 
     var delaySeconds: Int
@@ -160,10 +160,8 @@ object AppState {
             result.count { it.message.isEmpty() }, result.count { it.error.isNotEmpty() })
     }
 
-    fun render(c: Customer, text: String = c.message): String {
-        val filled = Tpl.fill(text, c::value)
-        return if (noAccent.value) Tpl.removeAccents(filled) else filled
-    }
+    /** Luôn gửi không dấu (160 ký tự/tin); tên dài làm tin vượt 1 tin thì rút gọn tên (giống tool máy tính). */
+    fun render(c: Customer, text: String = c.message): String = Tpl.renderMessage(text, c::value)
 
     /** Tính lại nội dung gửi + lỗi của 1 dòng. */
     fun check(c: Customer): Customer {
@@ -191,12 +189,6 @@ object AppState {
         rows.update { list -> list.map { if (it.id in set) choices.random().let { t -> check(it.copy(message = t.text, template = t.name)) } else it } }
     }
 
-    fun setNoAccent(v: Boolean) {
-        noAccent.value = v
-        prefs.edit().putBoolean("no_accent", v).apply()
-        rows.update { list -> list.map(::check) }
-    }
-
     fun setAllSelected(v: Boolean, ids: Collection<Int>? = null) {
         val set = ids?.toSet()
         rows.update { list -> list.map { if (set == null || it.id in set) it.copy(selected = v) else it } }
@@ -211,7 +203,10 @@ object AppState {
 
     private fun loadTemplates(): List<Template> = try {
         val arr = JSONArray(templatesFile.readText())
-        (0 until arr.length()).map { arr.getJSONObject(it) }.map { Template(it.getString("name"), it.getString("text")) }
+        val objs = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+        val items = objs.filter { it.has("name") && it.has("text") }
+            .map { Template(it.getString("name"), it.getString("text"), Tpl.groupOf(it.optString("group", ""))) }
+        Tpl.mergeLoaded(items, objs.any { it.has("group") })
     } catch (e: Exception) {
         Tpl.DEFAULT_TEMPLATES
     }
@@ -219,7 +214,7 @@ object AppState {
     fun saveTemplates(list: List<Template>) {
         templates.value = list
         val arr = JSONArray()
-        list.forEach { arr.put(JSONObject().put("name", it.name).put("text", it.text)) }
+        list.forEach { arr.put(JSONObject().put("name", it.name).put("text", it.text).put("group", it.group)) }
         val tmp = File(templatesFile.path + ".tmp")
         tmp.writeText(arr.toString(2))
         tmp.renameTo(templatesFile)

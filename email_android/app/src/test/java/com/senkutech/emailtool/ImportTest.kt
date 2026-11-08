@@ -71,7 +71,10 @@ class ImportTest {
 
     @Test
     fun templates() {
-        assertEquals(25, Tpl.DEFAULT_TEMPLATES.size)
+        assertEquals(23, Tpl.DEFAULT_TEMPLATES.size)
+        assertTrue(Tpl.DEFAULT_TEMPLATES.none { it.name in Tpl.REMOVED_TEMPLATES })
+        assertEquals("2.000.000", Tpl.formatMoney("2000000.0"))
+        assertEquals("500.000", Tpl.formatMoney("500.000"))
         assertEquals("Quá hạn kéo dài", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES.filter { !it.name.startsWith("VPB") }, 60)?.name)
         assertEquals(10, Tpl.daysOverdue("", "01/11/2026", LocalDate.of(2026, 11, 11)))
         assertEquals(-2, Tpl.daysOverdue("-2", "", LocalDate.of(2026, 11, 11)))

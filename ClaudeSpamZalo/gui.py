@@ -13,18 +13,23 @@ import accounts
 import config as cfg
 import licensing
 import templates
+import theme_fx
 from data_store import (PLACEHOLDER_LABELS, PLACEHOLDER_RE, ContactStore, fill_placeholders,
                         sample_value)
 from sender import BatchSender, load_history
 from zalo_client import ZaloClient
 
-ctk.set_appearance_mode("dark")
+# Giao diện sáng/tối: thanh trượt + hiệu ứng chuyển màu dùng chung với tool Email (theme_fx.py)
+ctk.set_appearance_mode(theme_fx.load_theme(cfg.UI_SETTINGS_FILE))
 ctk.set_default_color_theme("blue")
 
 CHECKED, UNCHECKED = "☑", "☐"
 AVATAR_SIZE = 44
-COLOR_OK, COLOR_WARN, COLOR_ERR, COLOR_BUSY = "#2ecc71", "#e67e22", "#e74c3c", "#f1c40f"
-BORDER_IDLE, BORDER_SELECTED = "#3a3a3a", "#1a73e8"
+# Màu dạng (sáng, tối): customtkinter tự đổi theo giao diện đang chọn
+COLOR_OK, COLOR_WARN, COLOR_ERR, COLOR_BUSY = ("#1e8449", "#2ecc71"), "#e67e22", "#e74c3c", ("#b7950b", "#f1c40f")
+BORDER_IDLE, BORDER_SELECTED = ("#c8c8c8", "#3a3a3a"), "#1a73e8"
+TEXT_MAIN, TEXT_DIM = ("gray10", "white"), ("gray35", "#cfcfcf")
+LICENSE_BAR_COLOR = "#14532d"   # thanh bản quyền giữ nguyên màu ở cả 2 giao diện
 
 PREVIEW_CHARS = 28   # cột Nội dung chỉ hiện đoạn đầu, kích đúp để xem/sửa đầy đủ
 PLACEHOLDER_HINT = "Gõ {tên cột Excel} để điền thông tin khách, ví dụ {hoten} {mahd} {địa chỉ}"
@@ -112,7 +117,7 @@ class TextDialog(ctk.CTkToplevel):
         self.txt.bind("<KeyRelease>", lambda e: self._refresh())
 
         ctk.CTkLabel(self, text=preview_label, anchor="w", text_color="gray").pack(fill="x", padx=15)
-        self.preview = ctk.CTkTextbox(self, wrap="word", height=130, fg_color="#1f1f1f")
+        self.preview = ctk.CTkTextbox(self, wrap="word", height=130, fg_color=("gray95", "#1f1f1f"))
         self.preview.pack(fill="both", expand=True, padx=15, pady=4)
         self._refresh()
 
@@ -181,6 +186,7 @@ class AccountTab(ctk.CTkFrame):
         self.store = ContactStore()
         self.sender: BatchSender | None = None
         self.is_running = False   # đang gửi / đăng nhập / kiểm tra (trình duyệt đang giữ profile)
+        self.logging_in = False   # đang đăng nhập (có thể hiện cửa sổ QR) - chỉ cho 1 tab mỗi lúc
         self.state_text, self.state_color = "", "gray"
 
         self._build_top()
@@ -195,12 +201,10 @@ class AccountTab(ctk.CTkFrame):
     def _build_top(self):
         f = ctk.CTkFrame(self)
         f.pack(fill="x", padx=5, pady=(0, 8))
+        # Pack các nút TRƯỚC nhãn: Tk ưu tiên chỗ cho widget pack trước, nên tên file / trạng thái dài
+        # chỉ bị cắt bớt chứ không đẩy nút "Đăng nhập Zalo" ra khỏi khung.
         self.btn_import = ctk.CTkButton(f, text="Import Excel", width=120, command=self.import_excel)
         self.btn_import.pack(side="left", padx=5)
-        self.lbl_file = ctk.CTkLabel(f, text="Chưa chọn file Excel", text_color="gray")
-        self.lbl_file.pack(side="left", padx=10)
-        self.lbl_status = ctk.CTkLabel(f, text="Sẵn sàng", text_color="gray")
-        self.lbl_status.pack(side="left", padx=15)
         ctk.CTkButton(f, text="Xuất Excel", width=100, fg_color="#217346", hover_color="#185C37",
                       command=self.export_excel).pack(side="right", padx=5)
         self.btn_logout = ctk.CTkButton(f, text="Đăng xuất", width=100, fg_color="#c0392b",
@@ -209,6 +213,10 @@ class AccountTab(ctk.CTkFrame):
         self.btn_login = ctk.CTkButton(f, text="Đăng nhập Zalo", width=130, fg_color="#1f6aa5",
                                        hover_color="#174f7e", command=self.login)
         self.btn_login.pack(side="right", padx=5)
+        self.lbl_file = ctk.CTkLabel(f, text="Chưa chọn file Excel", text_color="gray")
+        self.lbl_file.pack(side="left", padx=10)
+        self.lbl_status = ctk.CTkLabel(f, text="Sẵn sàng", text_color="gray")
+        self.lbl_status.pack(side="left", padx=15)
 
     def _build_table(self):
         f = ctk.CTkFrame(self)
@@ -450,6 +458,17 @@ class AccountTab(ctk.CTkFrame):
     def login(self, on_done=None):
         """Kiểm tra ngầm trước; chưa đăng nhập thì hiện trình duyệt để quét QR. Xong tự đóng, phiên được lưu.
         on_done(): gọi khi xong (dù thành công hay không) - dùng cho "Đăng nhập tất cả"."""
+        if self.is_running:   # trình duyệt đang giữ profile này (bấm đúp / gọi từ nhiều nút)
+            if on_done:   # để hàng đợi "Đăng nhập tất cả" không bị kẹt
+                on_done()
+            return
+        other = self.app.qr_login_tab()
+        if other is not None:   # mở 2 cửa sổ QR cùng lúc dễ quét nhầm điện thoại
+            if not on_done:
+                messagebox.showinfo("Đang đăng nhập",
+                                    f"Đang mở cửa sổ quét QR cho \"{other.name}\".\n"
+                                    "Quét xong (hoặc đóng cửa sổ đó) rồi bấm Đăng nhập lại.")
+            return
         if self.over_limit():
             self._status(self.app.limit_message(), COLOR_ERR)
             if on_done:
@@ -458,12 +477,17 @@ class AccountTab(ctk.CTkFrame):
                 messagebox.showwarning("Bản quyền", self.app.limit_message())
             return
         self._on_login_done = on_done
+        self.logging_in = True
         self._set_running(True)
         self._status("Đang mở Zalo...", COLOR_BUSY)
         threading.Thread(target=self._login_worker, args=(False,), daemon=True).start()
 
     def check_login(self, on_done=None):
         """Chỉ kiểm tra ngầm (không bao giờ hiện trình duyệt) để cập nhật tên/ảnh ở cột trái."""
+        if self.is_running:
+            if on_done:
+                on_done()
+            return
         if self.over_limit():
             self._status(self.app.limit_message(), COLOR_ERR)
             if on_done:
@@ -488,13 +512,14 @@ class AccountTab(ctk.CTkFrame):
                 info = client.get_profile()
             self.after(0, self._apply_profile, info, not check_only)
         except Exception as e:
-            if not check_only:
-                self.after(0, lambda: messagebox.showerror("Lỗi", f"[{self.name}] {e}"))
+            if not check_only:   # không dùng lambda: Python xóa biến e khi ra khỏi except -> NameError lúc after() chạy
+                self.after(0, messagebox.showerror, "Lỗi", f"[{self.name}] {e}")
             self.after(0, self._status, "Đăng nhập thất bại" if not check_only else "Không kiểm tra được", COLOR_ERR)
         finally:
             self.after(0, self._login_finished)
 
     def _login_finished(self):
+        self.logging_in = False
         self._set_running(False)
         callback, self._on_login_done = getattr(self, "_on_login_done", None), None
         if callback:
@@ -523,6 +548,9 @@ class AccountTab(ctk.CTkFrame):
 
     def logout(self):
         """Xóa phiên đăng nhập đã lưu của tài khoản này (giữ lại tab), lần sau phải quét QR lại."""
+        if self.is_running:   # trình duyệt đang mở thì profile bị khóa, không xóa được
+            messagebox.showwarning("Không thể đăng xuất", f"Hãy dừng \"{self.name}\" trước khi đăng xuất.")
+            return
         if not messagebox.askyesno("Đăng xuất", f"Đăng xuất Zalo của \"{self.name}\"?\n"
                                                 "Lần gửi sau sẽ phải quét QR lại."):
             return
@@ -585,7 +613,7 @@ class AccountTab(ctk.CTkFrame):
             self.after(0, self._status, f"Hoàn thành: {ok} thành công, {fail} thất bại",
                        COLOR_OK if fail == 0 else COLOR_WARN)
         except Exception as e:
-            self.after(0, lambda: messagebox.showerror("Lỗi", f"[{self.name}] {e}"))
+            self.after(0, messagebox.showerror, "Lỗi", f"[{self.name}] {e}")
             self.after(0, self._status, "Lỗi kết nối", COLOR_ERR)
         finally:
             self.after(0, self._set_running, False)
@@ -646,6 +674,10 @@ class AccountCard(ctk.CTkFrame):
         self.lbl_title.grid(row=0, column=1, sticky="ew", padx=(8, 6), pady=(6, 0))
         self.lbl_zalo.grid(row=1, column=1, sticky="ew", padx=(8, 6))
         self.lbl_state.grid(row=2, column=1, sticky="ew", padx=(8, 6), pady=(0, 6))
+        # Đăng nhập riêng tài khoản này ngay từ cột trái (không cần "Đăng nhập tất cả")
+        self.btn_login = ctk.CTkButton(self, text="Đăng nhập", width=78, height=26, fg_color="#1f6aa5",
+                                       hover_color="#174f7e", font=ctk.CTkFont(size=12),
+                                       command=self._login)
         self._avatar_key = None
         for w in (self, self.lbl_title, self.lbl_zalo, self.lbl_state):
             self._bind_click(w)
@@ -653,6 +685,10 @@ class AccountCard(ctk.CTkFrame):
 
     def _bind_click(self, widget):
         widget.bind("<Button-1>", lambda e: self.tab.app.select(self.tab))
+
+    def _login(self):
+        self.tab.app.select(self.tab)
+        self.tab.login()   # login() tự chặn khi tab đang chạy hoặc tab khác đang mở cửa sổ QR
 
     def _set_avatar(self):
         acc = self.tab.account
@@ -679,7 +715,7 @@ class AccountCard(ctk.CTkFrame):
         self._set_avatar()
         self.lbl_title.configure(text=acc["name"])
         zalo = acc.get("zalo_name")
-        self.lbl_zalo.configure(text=zalo or "Chưa đăng nhập", text_color="white" if zalo else "gray")
+        self.lbl_zalo.configure(text=zalo or "Chưa đăng nhập", text_color=TEXT_MAIN if zalo else "gray")
         if tab.is_running and tab.state_text:
             state, color = tab.state_text, tab.state_color
         elif zalo:
@@ -687,6 +723,10 @@ class AccountCard(ctk.CTkFrame):
         else:
             state, color = "○ Chưa đăng nhập", "gray"
         self.lbl_state.configure(text=state, text_color=color)
+        if zalo or tab.is_running:
+            self.btn_login.grid_remove()
+        else:
+            self.btn_login.grid(row=0, column=2, rowspan=3, padx=(0, 8))
         self.configure(border_color=BORDER_SELECTED if selected else BORDER_IDLE)
 
 
@@ -756,7 +796,7 @@ class TemplatePanel(ctk.CTkFrame):
         for label, t in self.bodies:
             text = self._filled(t["text"])
             label.configure(text=text if len(text) <= 220 else text[:220] + "…",
-                            text_color="white" if row else "#cfcfcf")
+                            text_color=TEXT_MAIN if row else TEXT_DIM)
 
     def _save(self):
         templates.save(self.templates)
@@ -833,6 +873,8 @@ class LicenseWindow(ctk.CTk):
             self.after(0, self._done, None, str(e), True)
         except licensing.LicenseError as e:
             self.after(0, self._done, None, str(e))
+        except Exception as e:   # lỗi bất ngờ: không để nút kẹt ở "Đang kiểm tra..."
+            self.after(0, self._done, None, f"Lỗi kích hoạt: {e}")
 
     def _done(self, info: dict | None, error: str | None, full: bool = False):
         self.btn.configure(state="normal", text="Kích hoạt")
@@ -872,6 +914,10 @@ class ZaloSenderApp(ctk.CTk):
         self._on_tab_change()
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        # Thanh bản quyền giữ nguyên màu ở cả 2 giao diện -> ảnh phủ lúc chuyển màu chỉ phủ phần bên dưới,
+        # vẫn thấy núm trượt. Thanh tiêu đề Windows do theme_fx tự tô, không để ctk ẩn/hiện cửa sổ.
+        self.theme = theme_fx.ThemeTransition(self, self.theme_switch, cfg.UI_SETTINGS_FILE,
+                                              below=self.theme_switch.master, restyle=lambda m: self._setup_style())
         # Tài khoản đã có phiên lưu -> kiểm tra ngầm để hiện tên/ảnh Zalo ở cột trái
         self.after(500, self.check_all)
         self.after(cfg.LICENSE_RECHECK_MS, self._recheck_license)
@@ -880,12 +926,15 @@ class ZaloSenderApp(ctk.CTk):
 
     # ================== BẢN QUYỀN ==================
     def _build_license_bar(self):
-        bar = ctk.CTkFrame(self, height=36, fg_color="#14532d", corner_radius=0)
+        bar = ctk.CTkFrame(self, height=36, fg_color=LICENSE_BAR_COLOR, corner_radius=0)
         bar.pack(side="top", fill="x")
         self.lbl_license = ctk.CTkLabel(bar, text="", text_color="white", font=ctk.CTkFont(size=13, weight="bold"))
         self.lbl_license.pack(side="left", padx=14, pady=6)
         ctk.CTkButton(bar, text="⎋ Đăng xuất", width=100, height=26, fg_color="#b91c1c", hover_color="#dc2626",
                       command=self._logout_license).pack(side="right", padx=10)
+        self.theme_switch = theme_fx.ThemeSwitch(bar, ctk.get_appearance_mode().lower(), bg=LICENSE_BAR_COLOR,
+                                                 command=lambda m: self.theme.set_theme(m))
+        self.theme_switch.pack(side="right", padx=(10, 0))
         self._show_license()
 
     def _show_license(self):
@@ -905,10 +954,16 @@ class ZaloSenderApp(ctk.CTk):
             try:
                 info = licensing.refresh(self.license_info["license_key"])   # cache còn hạn thì không gọi server
                 self.after(0, self._license_ok, info)
-            except licensing.LicenseNetworkError:
-                self.after(0, lambda: self.after(cfg.LICENSE_RECHECK_MS, self._recheck_license))
+            except licensing.LicenseNetworkError as e:
+                # refresh() chỉ báo lỗi mạng khi đã quá LICENSE_OFFLINE_HOURS không kiểm tra được key -> khóa tool,
+                # nhưng giữ key đã lưu (key không bị thu hồi), có mạng lại là mở dùng tiếp
+                msg = (f"Không kiểm tra được bản quyền quá {cfg.LICENSE_OFFLINE_HOURS} giờ ({e}).\n"
+                       "Hãy kết nối Internet rồi mở lại tool.")
+                self.after(0, self._license_lost, msg, False)
             except licensing.LicenseError as e:
                 self.after(0, self._license_lost, str(e))
+            except Exception:   # lỗi bất ngờ: không để vòng kiểm tra hằng giờ dừng hẳn
+                self.after(0, lambda: self.after(cfg.LICENSE_RECHECK_MS, self._recheck_license))
         threading.Thread(target=worker, daemon=True).start()
 
     def _license_ok(self, info: dict):
@@ -917,10 +972,15 @@ class ZaloSenderApp(ctk.CTk):
         self._show_license()
         self.after(cfg.LICENSE_RECHECK_MS, self._recheck_license)
 
-    def _license_lost(self, reason: str):
+    def _license_lost(self, reason: str, revoked: bool = True):
+        """revoked=False: chỉ mất mạng quá lâu -> báo lỗi và đóng tool, không xóa key đã lưu."""
         for t in self.tabs.values():
             if t.is_running and t.sender:
                 t.sender.stop()
+        if not revoked:
+            messagebox.showerror("Bản quyền", reason)
+            self.destroy()
+            return
         messagebox.showerror("Bản quyền", f"Bản quyền không còn hiệu lực: {reason}\nVui lòng nhập key mới.")
         licensing.clear()
         self.change_key = True
@@ -953,10 +1013,14 @@ class ZaloSenderApp(ctk.CTk):
 
     def _setup_style(self):
         style = ttk.Style()
-        style.theme_use("clam")
-        style.configure("Treeview", background="#2b2b2b", foreground="white",
-                        fieldbackground="#2b2b2b", rowheight=28)
-        style.configure("Treeview.Heading", background="#1f1f1f", foreground="white", relief="flat")
+        if style.theme_use() != "clam":   # nạp lại theme làm mọi widget ttk vẽ lại -> chỉ nạp 1 lần
+            style.theme_use("clam")
+        if ctk.get_appearance_mode() == "Light":
+            bg, fg, head = "white", "black", "#e5e5e5"
+        else:
+            bg, fg, head = "#2b2b2b", "white", "#1f1f1f"
+        style.configure("Treeview", background=bg, foreground=fg, fieldbackground=bg, rowheight=28)
+        style.configure("Treeview.Heading", background=head, foreground=fg, relief="flat")
         style.map("Treeview", background=[("selected", "#1a73e8")])
 
     def _build_sidebar(self):
@@ -1068,10 +1132,18 @@ class ZaloSenderApp(ctk.CTk):
             self.refresh_card(tab)
         accounts.save(self.accounts)
 
+    def qr_login_tab(self) -> "AccountTab | None":
+        """Tab đang đăng nhập (có thể đang hiện cửa sổ quét QR); None nếu không có."""
+        return next((t for t in self.tabs.values() if t.logging_in), None)
+
     def _login_next(self, queue: list[AccountTab]):
+        if queue and self.qr_login_tab() is not None:   # đang có cửa sổ QR mở bằng nút riêng -> chờ xong
+            self.after(1000, self._login_next, queue)
+            return
         while queue:
             tab = queue.pop(0)
-            if tab in self.tabs.values() and not tab.is_running:   # có thể đã bị xóa/đang chạy trong lúc chờ
+            # có thể đã bị xóa / đang chạy / vừa đăng nhập bằng nút riêng trong lúc chờ
+            if tab in self.tabs.values() and not tab.is_running and not tab.account.get("zalo_name"):
                 self.select(tab)
                 tab.login(on_done=lambda: self._login_next(queue))
                 return

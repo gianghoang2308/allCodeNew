@@ -1,7 +1,9 @@
 """Bản quyền: kích hoạt key qua Supabase RPC, gắn key với máy, lưu key vào license.json."""
 import hashlib
+import http.client
 import json
 import platform
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -13,6 +15,7 @@ import config as cfg
 PLAN_LABELS = {"basic": "Basic", "bronze": "Đồng", "silver": "Bạc", "gold": "Vàng"}
 _SIGN_SALT = "zs-license-cache-v3"   # đổi version khi info từ server thêm trường mới -> cache cũ tự verify lại
 _RPC = {"activate": "activate_license", "verify": "verify_license", "deactivate": "deactivate_device"}
+_offline_until = 0.0   # time.monotonic(): trước mốc này dùng luôn cache offline, không gọi lại server
 
 
 class LicenseError(Exception):
@@ -29,15 +32,17 @@ class LicenseFullError(LicenseError):
 
 @cache
 def machine_id() -> str:
-    """Mã máy cố định: MachineGuid của Windows (+ MAC, tên máy) băm SHA-256."""
-    parts = [platform.node(), hex(uuid.getnode())]
+    """Mã máy cố định. Chỉ dùng MachineGuid của Windows (không đổi khi cắm/rút card mạng, bật VPN, đổi tên máy);
+    chỉ khi không đọc được mới dùng MAC + tên máy. Trước đây luôn trộn MAC vào -> MAC đổi là ra mã máy mới,
+    1 máy chiếm hết slot của key. Giống SendingEmail/sms_gateway_tool license_client.machine_id."""
     try:
         import winreg
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as k:
-            parts.insert(0, winreg.QueryValueEx(k, "MachineGuid")[0])
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography",
+                            0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as k:
+            raw = "guid|" + winreg.QueryValueEx(k, "MachineGuid")[0]
     except OSError:
-        pass
-    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:32].upper()
+        raw = f"node|{platform.node()}|{uuid.getnode():x}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32].upper()
 
 
 def normalize_key(key: str) -> str:
@@ -59,17 +64,43 @@ def _call(endpoint: str, key: str, event: str | None = None) -> dict:
         with urllib.request.urlopen(req, timeout=cfg.LICENSE_TIMEOUT) as res:
             data = json.loads(res.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        if e.code >= 500 or e.code == 429:   # máy chủ bảo trì / quá tải: coi như mất mạng tạm thời
-            raise LicenseNetworkError(f"Máy chủ bản quyền đang bận hoặc bảo trì (mã {e.code})")
-        raise LicenseError(f"Máy chủ bản quyền báo lỗi (mã {e.code})")
+        try:
+            body = json.loads(e.read().decode("utf-8", "replace") or "{}")
+        except (ValueError, OSError, http.client.HTTPException):
+            body = {}
+        finally:
+            e.close()
+        message = str(body.get("message") or "") if isinstance(body, dict) else ""
+        # Lỗi raise từ trigger SQL (vd 2 máy kích hoạt cùng lúc khi key còn 1 slot) -> PostgREST trả 4xx + message
+        if message.startswith("DEVICE_LIMIT"):
+            raise LicenseFullError(_strip_code(message)) from None
+        if message.startswith("MACHINE_LOCKED"):
+            raise LicenseError(_strip_code(message)) from None
+        if e.code >= 500 or e.code in (401, 403, 408, 429):
+            # máy chủ bảo trì / quá tải / đổi key API: lỗi phía máy chủ, không phải key của khách -> dùng cache offline
+            raise LicenseNetworkError(f"Máy chủ bản quyền tạm thời không phản hồi đúng (mã {e.code}). Thử lại sau.") from None
+        raise LicenseError(f"Máy chủ bản quyền báo lỗi (mã {e.code}){': ' + message if message else ''}") from None
     except (urllib.error.URLError, TimeoutError, OSError):
-        raise LicenseNetworkError("Không kết nối được máy chủ bản quyền")
-    if data.get("valid") is False:
-        raise (LicenseFullError if data.get("code") == "DEVICE_LIMIT" else LicenseError)(data.get("message"))
+        raise LicenseNetworkError("Không kết nối được máy chủ bản quyền") from None
+    except (ValueError, http.client.HTTPException):
+        # trả về không phải JSON (Wi-Fi khách sạn / proxy chèn trang HTML) hoặc bị cắt giữa chừng (IncompleteRead)
+        raise LicenseNetworkError("Máy chủ bản quyền trả về dữ liệu lỗi (mạng bị chặn hoặc chập chờn)") from None
+    if not isinstance(data, dict):
+        raise LicenseError("Máy chủ bản quyền trả về dữ liệu không hợp lệ")
+    # activate/verify thành công luôn có valid=true; deactivate trả {"ok": ...} không có valid
+    if data.get("valid") is False or (endpoint != "deactivate" and data.get("valid") is not True):
+        raise (LicenseFullError if data.get("code") == "DEVICE_LIMIT" else LicenseError)(
+            data.get("message") or "Key không hợp lệ")
     if data.get("expires_at"):
         # Server trả giờ UTC có múi giờ -> đổi về giờ máy (không múi giờ) để so với datetime.now()
         data["expires_at"] = datetime.fromisoformat(data["expires_at"]).astimezone().replace(tzinfo=None).isoformat()
     return data
+
+
+def _strip_code(message: str) -> str:
+    """"DEVICE_LIMIT: key đã kích hoạt đủ 3/3 máy" -> "Key đã kích hoạt đủ 3/3 máy"."""
+    text = message.split(":", 1)[1].strip() if ":" in message else message
+    return text[:1].upper() + text[1:]
 
 
 def _sign(key: str, info: dict, verified_at: str) -> str:
@@ -82,8 +113,11 @@ def _save(key: str, info: dict) -> dict:
     key = normalize_key(key)
     verified_at = datetime.now().isoformat()
     data = {"license_key": key, "info": info, "verified_at": verified_at, "sig": _sign(key, info, verified_at)}
-    cfg.LICENSE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    cfg.LICENSE_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        cfg.LICENSE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        cfg.LICENSE_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        pass   # không ghi được cache thì lần sau verify lại, không chặn người dùng
     return info | {"license_key": key}
 
 
@@ -99,7 +133,7 @@ def _load() -> dict | None:
             return None
     try:
         data = json.loads(cfg.LICENSE_FILE.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
+    except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) and data.get("license_key") else None
 
@@ -158,28 +192,39 @@ def cached_info() -> dict | None:
 
 
 def refresh(key: str, event: str = "verify") -> dict:
-    """Dùng cache nếu còn hạn, hết hạn thì verify với server (lỗi -> LicenseError/LicenseNetworkError)."""
-    info = cached_info()
-    if info and info["license_key"] == normalize_key(key):
-        return info
-    return verify(key, event)
+    """Dùng cache nếu còn trong cfg.LICENSE_CACHE_HOURS, hết thì verify với server.
+    Mất mạng / máy chủ lỗi -> dùng tiếp cache trong cfg.LICENSE_OFFLINE_HOURS kể từ lần verify thành công gần nhất
+    (info có "offline": True) và chờ cfg.LICENSE_RETRY_OFFLINE_SECONDS mới gọi lại server, để mỗi lần kiểm tra
+    không phải chờ timeout. Quá hạn offline -> LicenseNetworkError; server từ chối key -> LicenseError."""
+    global _offline_until
+    key = normalize_key(key)
+    data = _load()
+    if data and data["license_key"] != key:
+        data = None   # cache của key khác -> không dùng
+    if data and _usable(data, cfg.LICENSE_CACHE_HOURS):
+        return data["info"] | {"license_key": key}
+    if data and time.monotonic() < _offline_until and _usable(data, cfg.LICENSE_OFFLINE_HOURS):
+        return data["info"] | {"license_key": key, "offline": True}   # vừa thử server và mất mạng -> chưa gọi lại
+    try:
+        info = verify(key, event)
+    except LicenseNetworkError:
+        _offline_until = time.monotonic() + cfg.LICENSE_RETRY_OFFLINE_SECONDS
+        if data and _usable(data, cfg.LICENSE_OFFLINE_HOURS):
+            return data["info"] | {"license_key": key, "offline": True}
+        raise
+    _offline_until = 0.0
+    return info
 
 
 def check_saved() -> dict | None:
-    """Key đã lưu còn dùng được không. Chỉ gọi server khi cache quá cfg.LICENSE_CACHE_HOURS; lúc đó mất mạng
-    thì cho dùng tiếp trong cfg.LICENSE_OFFLINE_HOURS kể từ lần verify thành công gần nhất.
+    """Key đã lưu còn dùng được không (cache / server / ngoại tuyến như refresh()).
     Trả về None nếu cần nhập key lại."""
     data = _load()
     if data is None:
         return None
-    key = data["license_key"]
     try:
-        return refresh(key, "login")
-    except LicenseNetworkError:
-        if _usable(data, cfg.LICENSE_OFFLINE_HOURS):
-            return data["info"] | {"license_key": key, "offline": True}
-        return None
-    except LicenseError:
+        return refresh(data["license_key"], "login")
+    except LicenseError:   # gồm cả LicenseNetworkError khi đã quá hạn dùng ngoại tuyến
         return None
 
 

@@ -53,9 +53,10 @@ class ImportTest {
 
     @Test
     fun rules() {
-        assertEquals("VPB - Quá hạn ảnh hưởng tín dụng", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES, Tpl.daysOverdue("45", ""))?.name)
-        assertEquals("Nhắc trước hạn", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES.filter { !it.name.startsWith("VPB") }, -2)?.name)
+        assertEquals("Thông báo ngắn", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES, Tpl.daysOverdue("45", ""))?.name)
+        assertEquals("Nhắc trước hạn", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES, -2)?.name)
         assertEquals("2.000.000", Tpl.formatMoney("2000000"))
+        assertEquals("500.000", Tpl.formatMoney("500.000"))
         assertEquals("Ha Manh Cuong Dang", Tpl.removeAccents("Hà Mạnh Cường Đặng"))
         assertTrue(Tpl.smsInfo("Hạ").unicode)
         assertEquals("songay", Tpl.fieldFor("Số ngày quá hạ"))

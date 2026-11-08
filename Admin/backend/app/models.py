@@ -1,7 +1,7 @@
 """Model khop voi schema Supabase (supabase/migrations). Cau truc DB do migration quan ly, khong dung create_all."""
-from datetime import datetime
+from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, TypeDecorator, func
 from sqlalchemy.dialects.postgresql import INET as PG_INET
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -9,7 +9,24 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from . import config
 from .database import Base
 
-TZ = DateTime(timezone=True)
+class UTCDateTime(TypeDecorator):
+    """timestamptz. Postgres tra ve datetime co mui gio; SQLite (dev/test) tra ve naive (luu UTC)
+    -> gan UTC de so sanh voi datetime.now(timezone.utc) khong bi TypeError."""
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is not None and value.tzinfo is not None and dialect.name == "sqlite":
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
+
+    def process_result_value(self, value, dialect):
+        if value is not None and value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value
+
+
+TZ = UTCDateTime()
 INET = String(45) if make_url(config.DATABASE_URL).get_backend_name().startswith("sqlite") else PG_INET
 
 

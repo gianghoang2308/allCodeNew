@@ -7,20 +7,43 @@ export const setToken = (t) => (t ? localStorage.setItem(TOKEN_KEY, t) : localSt
 let onUnauthorized = () => {}
 export const setUnauthorizedHandler = (fn) => (onUnauthorized = fn)
 
+const isJson = (res) => (res.headers.get('content-type') || '').includes('application/json')
+
+// Thong bao de hieu khi server khong tra JSON (vd trang HTML loi cua proxy / sai dia chi API)
+function statusMessage(status) {
+  if (status === 404) return `Không tìm thấy API (lỗi 404). Kiểm tra địa chỉ máy chủ API (VITE_API_URL).`
+  if (status === 405) return `Máy chủ không nhận yêu cầu này (lỗi 405) — có thể đang gọi nhầm trang web tĩnh thay vì API. Kiểm tra địa chỉ máy chủ API (VITE_API_URL).`
+  if (status === 429) return 'Bạn thao tác quá nhiều lần, vui lòng thử lại sau.'
+  if (status >= 500) return `Máy chủ đang gặp lỗi (lỗi ${status}). Vui lòng thử lại sau.`
+  return `Lỗi ${status}`
+}
+
+async function errorMessage(res) {
+  if (isJson(res)) {
+    try {
+      const data = await res.json()
+      if (typeof data.detail === 'string') return data.detail
+      if (Array.isArray(data.detail)) return data.detail.map((d) => `${d.loc?.slice(-1)[0]}: ${d.msg}`).join(', ')
+    } catch { /* body khong phai JSON hop le */ }
+  }
+  return statusMessage(res.status)
+}
+
 async function request(method, path, body) {
   const headers = { 'Content-Type': 'application/json' }
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`
-  const res = await fetch(BASE + path, { method, headers, body: body ? JSON.stringify(body) : undefined })
+  let res
+  try {
+    res = await fetch(BASE + path, { method, headers, body: body ? JSON.stringify(body) : undefined })
+  } catch {
+    throw new Error('Không kết nối được máy chủ. Kiểm tra mạng hoặc địa chỉ máy chủ API.')
+  }
   if (res.status === 401 && path !== '/api/auth/login') onUnauthorized()
-  if (!res.ok) {
-    let msg = `Lỗi ${res.status}`
-    try {
-      const data = await res.json()
-      if (typeof data.detail === 'string') msg = data.detail
-      else if (Array.isArray(data.detail)) msg = data.detail.map((d) => `${d.loc?.slice(-1)[0]}: ${d.msg}`).join(', ')
-    } catch { /* ignore */ }
-    throw new Error(msg)
+  if (!res.ok) throw new Error(await errorMessage(res))
+  if (res.status === 204) return null
+  if (!isJson(res)) {
+    throw new Error('Máy chủ trả về dữ liệu không phải JSON (có thể là trang HTML) — kiểm tra địa chỉ máy chủ API (VITE_API_URL).')
   }
   return res.json()
 }
@@ -31,14 +54,20 @@ export const api = {
   patch: (p, b) => request('PATCH', p, b),
   del: (p) => request('DELETE', p),
   async download(path, filename) {
-    const res = await fetch(BASE + path, { headers: { Authorization: `Bearer ${getToken()}` } })
-    if (!res.ok) throw new Error(`Lỗi ${res.status}`)
+    let res
+    try {
+      res = await fetch(BASE + path, { headers: { Authorization: `Bearer ${getToken()}` } })
+    } catch {
+      throw new Error('Không kết nối được máy chủ. Kiểm tra mạng hoặc địa chỉ máy chủ API.')
+    }
+    if (res.status === 401) onUnauthorized()
+    if (!res.ok) throw new Error(await errorMessage(res))
     const url = URL.createObjectURL(await res.blob())
     const a = document.createElement('a')
     a.href = url
     a.download = filename
     a.click()
-    URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)   // thu hoi ngay co the lam hong tai file tren mot so trinh duyet
   },
 }
 

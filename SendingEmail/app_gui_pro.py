@@ -17,22 +17,26 @@ from dotenv import load_dotenv
 
 import email_templates as et
 import smtp_settings
+import theme_fx
 from license_gate import LICENSE, banner_colors, change_key, ensure_license
 
 # Chỉ dùng trên máy dev: smtp_settings lấy tạm SMTP_USER/SMTP_PASS từ .env khi chưa cài Gmail trong tool
 load_dotenv()
 
-# Cấu hình màu sắc (Dark Mode)
-ctk.set_appearance_mode("Dark")
+# Giao diện sáng/tối: nhớ lựa chọn của người dùng (thanh trượt ☾/☀ ở ô bản quyền)
+UI_SETTINGS_FILE = et.APP_DATA_DIR / "ui_settings.json"
+ctk.set_appearance_mode(theme_fx.load_theme(UI_SETTINGS_FILE))
 ctk.set_default_color_theme("blue")
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 COLOR_OK, COLOR_WARN, COLOR_ERR = "#4caf50", "#f0ad4e", "#f44336"
-BORDER_IDLE = "#3a3a3a"
+BORDER_IDLE = ("#c8c8c8", "#3a3a3a")   # (sáng, tối): ctk tự đổi theo giao diện
+TEXT_MAIN, TEXT_DIM = ("gray10", "white"), ("gray35", "#cfcfcf")
 CHIPS_PER_ROW = 4
 PLACEHOLDER_HINT = "Gõ {tên cột Excel} để điền thông tin khách, ví dụ {hoten} {mahd} {sotien} {han}"
 NO_TEMPLATE = "(chưa gán mẫu)"
+LICENSE_BOX_COLOR = "#14532d"   # màu ô bản quyền trước khi biết hạn key (= còn hạn)
 
 
 def eligible_email_rows(rows):
@@ -147,6 +151,16 @@ def export_rows(data_rows) -> list[list]:
     return out
 
 
+def smtp_alive(server) -> bool:
+    """Phiên SMTP còn dùng được không (NOOP). Gmail hay ngắt phiên để lâu giữa 2 thư."""
+    if server is None:
+        return False
+    try:
+        return server.noop()[0] == 250
+    except (smtplib.SMTPException, OSError):
+        return False
+
+
 def short(text: str, limit: int = 60) -> str:
     text = " ".join(str(text or "").split())
     return text if len(text) <= limit else text[:limit] + "…"
@@ -221,7 +235,7 @@ class EmailTextDialog(ctk.CTkToplevel):
         self.txt.bind("<KeyRelease>", lambda e: self._refresh())
 
         ctk.CTkLabel(self, text=preview_label, anchor="w", text_color="gray").pack(fill="x", padx=15)
-        self.preview = ctk.CTkTextbox(self, wrap="word", height=150, fg_color="#1f1f1f",
+        self.preview = ctk.CTkTextbox(self, wrap="word", height=150, fg_color=("gray95", "#1f1f1f"),
                                       font=ctk.CTkFont(family="Times New Roman", size=15))
         self.preview.pack(fill="both", expand=True, padx=15, pady=4)
         self._refresh()
@@ -355,7 +369,7 @@ class TemplatePanel(ctk.CTkFrame):
         for label, t in self.bodies:
             text = f"✉ {et.fill(t['subject'], resolve)}\n{et.render_plain(t, resolve)}"
             label.configure(text=text if len(text) <= 240 else text[:240] + "…",
-                            text_color="white" if row else "#cfcfcf")
+                            text_color=TEXT_MAIN if row else TEXT_DIM)
 
     def _save(self):
         try:
@@ -426,6 +440,19 @@ class EmailAppPro(ctk.CTk):
         self.stop_flag = False
 
         self.setup_ui()
+        # Khoét chừa đúng thanh trượt (nền = màu ô bản quyền, cố định) để thấy núm trượt lúc chuyển màu
+        self.theme = theme_fx.ThemeTransition(self, self.theme_switch, UI_SETTINGS_FILE, hole=self.theme_switch,
+                                              restyle=self._style_tree)
+
+    def _style_tree(self, mode: str):
+        """Bảng ttk.Treeview không thuộc customtkinter -> tự đổi màu theo giao diện."""
+        style = tk.ttk.Style()
+        if style.theme_use() != "clam":   # nạp lại theme làm mọi widget ttk vẽ lại -> chỉ nạp 1 lần
+            style.theme_use("clam")
+        bg, fg, head = ("white", "black", "#e5e5e5") if mode == "light" else ("#2b2b2b", "white", "#1f1f1f")
+        style.configure("Treeview", background=bg, foreground=fg, fieldbackground=bg, borderwidth=0, rowheight=30)
+        style.configure("Treeview.Heading", background=head, foreground=fg, relief="flat")
+        style.map("Treeview", background=[('selected', '#1f538d')])
 
     def setup_ui(self):
         # --- THÔNG BÁO KEY ĐANG DÙNG + HẠN SỬ DỤNG ---
@@ -437,9 +464,15 @@ class EmailAppPro(ctk.CTk):
                                        hover_color="#2a6aa5", command=self.open_smtp_settings)
         self.btn_gmail.pack(side="right", padx=(8, 0))
         self.update_gmail_button()
-        self.lbl_license = ctk.CTkLabel(license_bar, text="", anchor="w", corner_radius=6, height=32,
+        # Ô bản quyền có màu cố định (xanh/vàng/đỏ theo hạn key) ở cả 2 giao diện -> đặt thanh trượt sáng/tối ở đây
+        self.license_box = ctk.CTkFrame(license_bar, corner_radius=6, height=32, fg_color=LICENSE_BOX_COLOR)
+        self.license_box.pack(side="left", fill="x", expand=True)
+        self.lbl_license = ctk.CTkLabel(self.license_box, text="", anchor="w", height=32, fg_color="transparent",
                                         font=("Arial", 13, "bold"))
         self.lbl_license.pack(side="left", fill="x", expand=True)
+        self.theme_switch = theme_fx.ThemeSwitch(self.license_box, ctk.get_appearance_mode().lower(),
+                                                 bg=LICENSE_BOX_COLOR, command=lambda m: self.theme.set_theme(m))
+        self.theme_switch.pack(side="right", padx=(6, 4))
 
         # --- TOP FRAME ---
         top_frame = ctk.CTkFrame(self, fg_color="transparent")
@@ -475,11 +508,7 @@ class EmailAppPro(ctk.CTk):
         table_frame = ctk.CTkFrame(content_frame)
         table_frame.pack(side="left", fill="both", expand=True)
 
-        style = tk.ttk.Style()
-        style.theme_use("clam")
-        style.configure("Treeview", background="#2b2b2b", foreground="white", fieldbackground="#2b2b2b", borderwidth=0, rowheight=30)
-        style.configure("Treeview.Heading", background="#1f1f1f", foreground="white", relief="flat")
-        style.map("Treeview", background=[('selected', '#1f538d')])
+        self._style_tree(ctk.get_appearance_mode().lower())
 
         columns = ("select", "email", "hoten", "mahd", "han", "sotien", "mau", "tieude", "status")
         self.tree = tk.ttk.Treeview(table_frame, columns=columns, show="headings", selectmode="extended")
@@ -558,7 +587,9 @@ class EmailAppPro(ctk.CTk):
     def set_license(self, info):
         self.license_info = info
         bg, fg = banner_colors(info)
-        self.lbl_license.configure(text="   " + LICENSE.status_text(info), fg_color=bg, text_color=fg)
+        self.license_box.configure(fg_color=bg)
+        self.lbl_license.configure(text="   " + LICENSE.status_text(info), text_color=fg)
+        self.theme_switch.configure(bg=bg)
 
     def on_change_key(self):
         if self.is_running:
@@ -626,7 +657,11 @@ class EmailAppPro(ctk.CTk):
         ws = wb.active
         for values in export_rows(self.data_rows):
             ws.append(values)
-        wb.save(path)
+        try:
+            wb.save(path)
+        except OSError as e:   # vd file cùng tên đang mở trong Excel -> báo cho người dùng thay vì im lặng
+            messagebox.showerror("Lỗi", f"Không lưu được file Excel (file đang mở?):\n{e}")
+            return
         messagebox.showinfo("Thành công", "Đã xuất file Excel!")
 
     # ================== BẢNG ==================
@@ -854,35 +889,53 @@ class EmailAppPro(ctk.CTk):
         from_name = s["from_name"] or sender
         # vị trí dòng theo đối tượng (không dùng list.index: chậm và nhầm khi 2 dòng giống hệt nhau)
         row_pos = {id(r): n for n, r in enumerate(self.data_rows)}
+
+        def refresh(r):
+            idx = row_pos.get(id(r))
+            if idx is not None:
+                self.after(0, lambda idx=idx: self.refresh_rows([idx]))
+
+        server = None
         try:
-            with smtp_settings.connect(sender, s["password"]) as server:
+            server = smtp_settings.connect(sender, s["password"])
+            for i, r in enumerate(to_send):
+                if self.stop_flag:
+                    self.set_status("Đã dừng theo yêu cầu.", "red")
+                    break
 
-                for i, r in enumerate(to_send):
-                    if self.stop_flag:
-                        self.set_status("Đã dừng theo yêu cầu.", "red")
-                        break
+                email_to = r["email"]
+                self.set_status(f"Đang gửi {i+1}/{len(to_send)}: {email_to}", "orange")
 
-                    email_to = r["email"]
-                    self.set_status(f"Đang gửi {i+1}/{len(to_send)}: {email_to}", "orange")
+                resolve = lambda name, r=r: row_value(r, name)
+                if not smtp_alive(server):
+                    # Gmail ngắt phiên lúc chờ giữa 2 thư (idle / quá số thư 1 phiên) -> kết nối lại TRƯỚC khi gửi,
+                    # không thì mọi thư sau đều "Thất bại". Kết nối lại lỗi -> báo lỗi kết nối và dừng.
+                    if server is not None:
+                        server.close()
+                    server = None
+                    server = smtp_settings.connect(sender, s["password"])
+                try:
+                    # Lỗi dữ liệu 1 dòng (vd ô Excel có xuống dòng lọt vào tiêu đề) chỉ làm hỏng email đó
+                    msg = EmailMessage()
+                    msg["Subject"] = " ".join(et.fill(r["tpl"]["subject"], resolve).split())
+                    msg["From"] = formataddr((from_name, sender))
+                    msg["To"] = email_to
+                    msg.set_content(et.render_plain(r["tpl"], resolve))
+                    msg.add_alternative(et.render_html(r["tpl"], resolve), subtype="html")
+                    server.send_message(msg)
+                    r["status"] = "Thành công"
+                except smtplib.SMTPServerDisconnected:
+                    # Mất kết nối NGAY LÚC gửi: có thể Gmail đã nhận thư rồi mới ngắt -> KHÔNG tự gửi lại (tránh khách
+                    # nhận 2 thư). Đánh Thất bại để người dùng tự xem lại; thư sau sẽ kết nối lại ở đầu vòng lặp.
+                    r["status"] = "Thất bại"
+                    server.close()
+                    server = None
+                except Exception:
+                    r["status"] = "Thất bại"
 
-                    resolve = lambda name, r=r: row_value(r, name)
-                    try:
-                        # Lỗi dữ liệu 1 dòng (vd ô Excel có xuống dòng lọt vào tiêu đề) chỉ làm hỏng email đó
-                        msg = EmailMessage()
-                        msg["Subject"] = " ".join(et.fill(r["tpl"]["subject"], resolve).split())
-                        msg["From"] = formataddr((from_name, sender))
-                        msg["To"] = email_to
-                        msg.set_content(et.render_plain(r["tpl"], resolve))
-                        msg.add_alternative(et.render_html(r["tpl"], resolve), subtype="html")
-                        server.send_message(msg)
-                        r["status"] = "Thành công"
-                    except Exception:
-                        r["status"] = "Thất bại"
+                refresh(r)
 
-                    idx = row_pos.get(id(r))
-                    if idx is not None:
-                        self.after(0, lambda idx=idx: self.refresh_rows([idx]))
-
+                if i < len(to_send) - 1:   # chờ giữa 2 thư, không chờ sau thư cuối
                     for _ in range(delay):
                         if self.stop_flag: break
                         time.sleep(1)
@@ -899,6 +952,11 @@ class EmailAppPro(ctk.CTk):
             self.set_status(f"Lỗi kết nối: {err}", "red")
             self.stop_flag = True
         finally:
+            if server is not None:
+                try:
+                    server.quit()
+                except Exception:   # phiên đã bị ngắt -> chỉ cần đóng socket
+                    server.close()
             self.is_running = False
             self.after(0, lambda: self.btn_send.configure(state="normal", text="Gửi Email"))
             self.after(0, lambda: self.btn_stop.configure(state="disabled"))

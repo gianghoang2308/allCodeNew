@@ -9,7 +9,9 @@
 File này giống hệt nhau ở tool SMS và tool Email, chỉ khác tham số khi tạo LicenseClient.
 """
 import hashlib
+import http.client
 import json
+import time
 import os
 import platform
 import urllib.error
@@ -24,6 +26,7 @@ SUPABASE_KEY = "sb_publishable_veYhYiqRwkKCuNrcpoADbA_Xag5qWR0"   # publishable 
 TIMEOUT = 10            # giây chờ server
 CACHE_HOURS = 24        # trong 24h kể từ lần verify thành công thì không gọi server
 OFFLINE_HOURS = 72      # quá hạn cache mà mất mạng -> dùng tiếp tới 72h kể từ lần verify gần nhất
+RETRY_OFFLINE_SECONDS = 300   # vừa mất mạng -> 5 phút sau mới gọi lại server (bấm Gửi không bị treo 10s mỗi lần)
 _SIGN_SALT = "spam-single-machine-v1"
 PRODUCT_LABELS = {"sms": "SMS", "email": "Email"}
 
@@ -39,10 +42,11 @@ class LicenseError(Exception):
 
 
 class LicenseNetworkError(LicenseError):
-    """Không kết nối được server bản quyền."""
+    """Không kết nối được server bản quyền (busy=True: có kết nối nhưng máy chủ lỗi / bảo trì)."""
 
-    def __init__(self, message: str):
+    def __init__(self, message: str, busy: bool = False):
         super().__init__(message, "NETWORK")
+        self.busy = busy
 
 
 def fmt_date(iso: str | None) -> str:
@@ -83,7 +87,8 @@ def error_popup(err: LicenseError) -> tuple[str, str]:
     if err.code == "NOT_ACTIVATED":
         return "Cần kích hoạt lại", "Máy này chưa được kích hoạt key. Vui lòng nhập lại key."
     if err.code == "NETWORK":
-        return "Không kết nối được máy chủ", str(err)
+        title = "Máy chủ bản quyền đang bận" if getattr(err, "busy", False) else "Không kết nối được máy chủ"
+        return title, str(err)
     return "Lỗi bản quyền", str(err)
 
 
@@ -111,6 +116,7 @@ class LicenseClient:
         assert product in PRODUCT_LABELS
         self.product = product
         self.file = Path(os.environ.get("APPDATA") or Path.home()) / app_folder / "license.json"
+        self._offline_until = 0.0   # time.monotonic(): trước mốc này dùng luôn cache offline, không gọi server
 
     # ---------- server ----------
     def _call(self, fn: str, params: dict) -> dict:
@@ -121,11 +127,28 @@ class LicenseClient:
             with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
                 data = json.loads(res.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            if e.code >= 500 or e.code == 429:   # máy chủ bảo trì / quá tải: coi như mất mạng tạm thời
-                raise LicenseNetworkError(f"Máy chủ bản quyền đang bận hoặc bảo trì (mã {e.code}). Thử lại sau.")
-            raise LicenseError(f"Máy chủ bản quyền báo lỗi (mã {e.code})", f"HTTP_{e.code}")
+            try:
+                body = json.loads(e.read().decode("utf-8", "replace") or "{}")
+            except (ValueError, OSError, http.client.HTTPException):
+                body = {}
+            finally:
+                e.close()
+            message = str(body.get("message") or "") if isinstance(body, dict) else ""
+            for code in ("DEVICE_LIMIT", "MACHINE_LOCKED"):   # lỗi raise từ trigger SQL (vd 2 máy kích hoạt cùng lúc)
+                if message.startswith(code):
+                    raise LicenseError(message, code) from None
+            if e.code >= 500 or e.code in (401, 403, 408, 429):
+                # máy chủ bảo trì / quá tải / đổi key API: lỗi phía máy chủ, không phải key của khách -> dùng cache offline
+                raise LicenseNetworkError(
+                    f"Máy chủ bản quyền tạm thời không phản hồi đúng (mã {e.code}). Thử lại sau.", busy=True) from None
+            raise LicenseError(f"Máy chủ bản quyền báo lỗi (mã {e.code}){': ' + message if message else ''}",
+                               f"HTTP_{e.code}") from None
         except (urllib.error.URLError, TimeoutError, OSError):
-            raise LicenseNetworkError("Không kết nối được máy chủ bản quyền. Kiểm tra mạng rồi thử lại.")
+            raise LicenseNetworkError("Không kết nối được máy chủ bản quyền. Kiểm tra mạng rồi thử lại.") from None
+        except (ValueError, http.client.HTTPException):
+            # trả về không phải JSON (Wi-Fi khách sạn / proxy chèn trang HTML) hoặc bị cắt giữa chừng
+            raise LicenseNetworkError("Máy chủ bản quyền trả về dữ liệu lỗi (mạng bị chặn hoặc chập chờn). "
+                                      "Kiểm tra mạng rồi thử lại.") from None
         if not isinstance(data, dict) or data.get("valid") is not True:
             data = data if isinstance(data, dict) else {}
             raise LicenseError(data.get("message") or "Key không hợp lệ", data.get("code") or "ERROR")
@@ -204,12 +227,17 @@ class LicenseClient:
         if self._usable(data, CACHE_HOURS):
             return data["info"] | {"license_key": data["license_key"]}
         # cache quá hạn hoặc key đã hết hạn theo giờ máy -> hỏi server (hết hạn thì server trả EXPIRED)
-
+        offline = data["info"] | {"license_key": data["license_key"], "offline": True}
+        if time.monotonic() < self._offline_until and self._usable(data, OFFLINE_HOURS):
+            return offline   # vừa thử server và mất mạng -> chưa gọi lại
         try:
-            return self.verify(data["license_key"], event)
+            info = self.verify(data["license_key"], event)
+            self._offline_until = 0.0
+            return info
         except LicenseNetworkError:
+            self._offline_until = time.monotonic() + RETRY_OFFLINE_SECONDS
             if self._usable(data, OFFLINE_HOURS):
-                return data["info"] | {"license_key": data["license_key"], "offline": True}
+                return offline
             raise
         except LicenseError as e:
             e.expires_at = e.expires_at or (data.get("info") or {}).get("expires_at")   # để báo "hết hạn vào ..."
