@@ -1,4 +1,5 @@
 """Logic đăng nhập / hàng đợi trong gui.py, chạy với đối tượng giả (không tạo cửa sổ Tk, không mở trình duyệt)."""
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -55,7 +56,7 @@ def make_tab(app, name, zalo_name=None, running=False, logging_in=False):
     if zalo_name:
         acc["zalo_name"] = zalo_name
     tab = SimpleNamespace(app=app, account=acc, name=name, is_running=running, logging_in=logging_in,
-                          sender=None, statuses=[])
+                          sender=None, statuses=[], _login_cancel=threading.Event())
     tab.over_limit = lambda: app.accounts.index(acc) >= app.max_accounts
     tab._status = lambda text, color="gray": tab.statuses.append(text)
 
@@ -98,15 +99,24 @@ def test_login_blocked_while_running_calls_on_done():
     assert FakeThread.started == [] and not a.logging_in
 
 
-def test_only_one_qr_window(no_threads_no_popups):
+def hold_qr(monkeypatch, tab):
+    """Giả lập: tab đang giữ cửa sổ quét QR (cổng QR trong zalo_client)."""
+    monkeypatch.setattr(gui.zalo_client, "qr_owner", lambda: gui.accounts.profile_dir(tab.account))
+
+
+def test_login_while_other_qr_open_is_queued_by_gate(no_threads_no_popups, monkeypatch):
+    """Bấm Đăng nhập khi A đang mở QR: không popup từ chối nữa - worker chạy, cổng QR trong zalo_client tự xếp
+    hàng (cửa sổ B ở ngoài màn hình tới lượt mới hiện) và báo "Chờ cửa sổ quét QR của A"."""
     app = FakeApp()
     a = make_tab(app, "A")
     b = make_tab(app, "B")
     a.login()
-    b.login()   # bấm tay khi A đang mở QR -> báo, không mở cửa sổ thứ 2
-    assert len(FakeThread.started) == 1 and not b.logging_in and not b.is_running
-    no_threads_no_popups.showinfo.assert_called_once()
-    assert "A" in no_threads_no_popups.showinfo.call_args[0][1]
+    hold_qr(monkeypatch, a)
+    b.login()
+    assert len(FakeThread.started) == 2 and b.logging_in and b.is_running
+    no_threads_no_popups.showinfo.assert_not_called()
+    gui.AccountTab._wait_qr(b)
+    assert b.statuses[-1] == 'Chờ cửa sổ quét QR của "A" đóng...'
 
 
 def test_login_over_limit():
@@ -144,14 +154,15 @@ def test_login_finished_resets_and_calls_callback_once():
 
 
 # ---------------- ZaloSenderApp._login_next ----------------
-def test_login_next_waits_while_qr_open():
+def test_login_next_starts_even_while_qr_open(monkeypatch):
+    """Hàng đợi không tự chờ nữa: tab kế tiếp bắt đầu ngay, cổng QR giữ cửa sổ của nó ngoài màn hình tới lượt."""
     app = FakeApp()
-    make_tab(app, "A", logging_in=True)
+    hold_qr(monkeypatch, make_tab(app, "A", running=True))   # A mở QR khi bấm Gửi
     b = make_tab(app, "B")
     queue = [b]
     app._login_next(queue)
-    assert app.scheduled and app.scheduled[0][0] == 1000 and queue == [b]
-    assert FakeThread.started == []
+    assert app.scheduled == [] and queue == [] and b.logging_in
+    assert len(FakeThread.started) == 1
 
 
 def test_login_next_skips_logged_in_removed_running():
@@ -173,13 +184,13 @@ def test_login_all_chain_runs_sequentially():
     app._login_next(queue)
     order = []
     for _ in range(3):
-        cur = app.qr_login_tab()
-        assert cur is not None
-        assert sum(t.logging_in for t in tabs) == 1   # luôn chỉ 1 cửa sổ QR
+        running = [t for t in tabs if t.logging_in]
+        assert len(running) == 1   # luôn chỉ 1 tài khoản đăng nhập mỗi lúc
+        cur = running[0]
         order.append(cur.name)
         cur.account["zalo_name"] = "Z" + cur.name
         cur._login_finished()   # xong -> on_done gọi tài khoản kế tiếp
-    assert order == ["A", "B", "C"] and app.qr_login_tab() is None
+    assert order == ["A", "B", "C"] and not any(t.logging_in for t in tabs)
 
 
 def test_login_all_chain_continues_after_failure():
@@ -260,3 +271,59 @@ def test_card_login_button_selects_and_logs_in():
     tab = make_tab(app, "A")
     gui.AccountCard._login(SimpleNamespace(tab=tab))
     assert app.selected == ["A"] and tab.logging_in
+
+
+# ---------------- Cửa sổ QR: 1 nguồn duy nhất (zalo_client.qr_owner) ----------------
+def test_qr_login_tab_follows_gate_owner(monkeypatch):
+    app = FakeApp()
+    a, b = make_tab(app, "A"), make_tab(app, "B")
+    monkeypatch.setattr(gui.zalo_client, "qr_owner", lambda: None)
+    a.logging_in = True   # đang đăng nhập nhưng chưa mở QR (vd: phiên còn hạn) -> không chặn tab khác
+    assert app.qr_login_tab() is None
+    hold_qr(monkeypatch, b)   # B mở QR khi bấm Gửi
+    assert app.qr_login_tab() is b
+
+
+def test_stop_cancels_login_waiting_for_qr():
+    app = FakeApp()
+    a = make_tab(app, "A")
+    a.login()
+    assert not a._login_cancel.is_set()
+    gui.AccountTab.stop_sending(a)   # nút Dừng khi đăng nhập đang chờ cửa sổ QR của tab khác
+    assert a._login_cancel.is_set()
+    a._login_finished()
+    a.login()   # lần đăng nhập sau không bị hủy sẵn
+    assert not a._login_cancel.is_set()
+
+
+def test_login_worker_cancelled_status(monkeypatch):
+    class Cancelled:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def open_and_login(self, *a, **k):
+            raise gui.LoginCancelled()
+    monkeypatch.setattr(gui, "ZaloClient", Cancelled)
+    app = FakeApp()
+    a = make_tab(app, "A")
+    a.login()
+    gui.AccountTab._login_worker(a, False)
+    flush(a)
+    assert a.statuses[-1] == "Đã hủy đăng nhập" and not a.is_running and not a.logging_in
+
+
+def test_send_cancelled_while_waiting_qr_not_reported_as_done(no_threads_no_popups):
+    app = FakeApp()
+    a = make_tab(app, "A")
+    a.sender = SimpleNamespace(run=MagicMock(side_effect=gui.LoginCancelled()))
+    gui.AccountTab._worker(a, [0], 5)
+    flush(a)
+    assert a.statuses[-1] == "Đã dừng (chưa gửi tin nào)"
+    assert not any(s.startswith("Hoàn thành") for s in a.statuses)
+    no_threads_no_popups.showerror.assert_not_called()

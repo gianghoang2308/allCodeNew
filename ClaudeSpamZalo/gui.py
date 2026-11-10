@@ -17,7 +17,8 @@ import theme_fx
 from data_store import (PLACEHOLDER_LABELS, PLACEHOLDER_RE, ContactStore, fill_placeholders,
                         sample_value)
 from sender import BatchSender, load_history
-from zalo_client import ZaloClient
+import zalo_client
+from zalo_client import LoginCancelled, ZaloClient
 
 # Giao diện sáng/tối: thanh trượt + hiệu ứng chuyển màu dùng chung với tool Email (theme_fx.py)
 ctk.set_appearance_mode(theme_fx.load_theme(cfg.UI_SETTINGS_FILE))
@@ -186,7 +187,8 @@ class AccountTab(ctk.CTkFrame):
         self.store = ContactStore()
         self.sender: BatchSender | None = None
         self.is_running = False   # đang gửi / đăng nhập / kiểm tra (trình duyệt đang giữ profile)
-        self.logging_in = False   # đang đăng nhập (có thể hiện cửa sổ QR) - chỉ cho 1 tab mỗi lúc
+        self.logging_in = False   # đang chạy nút Đăng nhập (cửa sổ QR thật thì xem zalo_client.qr_owner())
+        self._login_cancel = threading.Event()   # nút Dừng khi đang đăng nhập (chờ lượt QR / chờ quét QR)
         self.state_text, self.state_color = "", "gray"
 
         self._build_top()
@@ -462,13 +464,6 @@ class AccountTab(ctk.CTkFrame):
             if on_done:   # để hàng đợi "Đăng nhập tất cả" không bị kẹt
                 on_done()
             return
-        other = self.app.qr_login_tab()
-        if other is not None:   # mở 2 cửa sổ QR cùng lúc dễ quét nhầm điện thoại
-            if not on_done:
-                messagebox.showinfo("Đang đăng nhập",
-                                    f"Đang mở cửa sổ quét QR cho \"{other.name}\".\n"
-                                    "Quét xong (hoặc đóng cửa sổ đó) rồi bấm Đăng nhập lại.")
-            return
         if self.over_limit():
             self._status(self.app.limit_message(), COLOR_ERR)
             if on_done:
@@ -477,6 +472,7 @@ class AccountTab(ctk.CTkFrame):
                 messagebox.showwarning("Bản quyền", self.app.limit_message())
             return
         self._on_login_done = on_done
+        self._login_cancel.clear()
         self.logging_in = True
         self._set_running(True)
         self._status("Đang mở Zalo...", COLOR_BUSY)
@@ -508,9 +504,15 @@ class AccountTab(ctk.CTkFrame):
                         self.after(0, self._mark_logged_out)
                         return
                 else:
-                    client.open_and_login(lambda: self.after(0, self._need_login))
+                    client.open_and_login(lambda: self.after(0, self._need_login),
+                                          on_wait_qr=lambda: self.after(0, self._wait_qr),
+                                          should_stop=self._login_cancel.is_set)
+                if self._login_cancel.is_set():   # bấm Dừng lúc vừa vào được Zalo
+                    raise LoginCancelled()
                 info = client.get_profile()
             self.after(0, self._apply_profile, info, not check_only)
+        except LoginCancelled:
+            self.after(0, self._status, "Đã hủy đăng nhập", "gray")
         except Exception as e:
             if not check_only:   # không dùng lambda: Python xóa biến e khi ra khỏi except -> NameError lúc after() chạy
                 self.after(0, messagebox.showerror, "Lỗi", f"[{self.name}] {e}")
@@ -597,6 +599,7 @@ class AccountTab(ctk.CTkFrame):
             on_status=lambda i, s: self.after(0, self._row_status, i, s),
             on_login_needed=lambda: self.after(0, self._need_login),
             on_profile=lambda info: self.after(0, self._apply_profile, info),
+            on_wait_qr=lambda: self.after(0, self._wait_qr),
             profile_dir=accounts.profile_dir(self.account),
             headless=self.headless_var.get(),
             max_per_hour=max_per_hour,
@@ -612,6 +615,8 @@ class AccountTab(ctk.CTkFrame):
             ok, fail = self.sender.run(selected, delay, skip_done=False)
             self.after(0, self._status, f"Hoàn thành: {ok} thành công, {fail} thất bại",
                        COLOR_OK if fail == 0 else COLOR_WARN)
+        except LoginCancelled:
+            self.after(0, self._status, "Đã dừng (chưa gửi tin nào)", "gray")
         except Exception as e:
             self.after(0, messagebox.showerror, "Lỗi", f"[{self.name}] {e}")
             self.after(0, self._status, "Lỗi kết nối", COLOR_ERR)
@@ -621,6 +626,8 @@ class AccountTab(ctk.CTkFrame):
     def stop_sending(self):
         if self.sender:
             self.sender.stop()
+        elif self.logging_in:
+            self._login_cancel.set()   # hủy lúc đang chờ tới lượt mở QR hoặc đang chờ quét QR
         self._status("Đang dừng...", COLOR_WARN)
 
     # ================== CALLBACK TỪ THREAD (đã qua self.after) ==================
@@ -628,6 +635,11 @@ class AccountTab(ctk.CTkFrame):
         iid = str(idx)
         if self.tree.exists(iid):
             self.tree.set(iid, "trangthai", self.store.status_text(idx))   # Đã gửi / Đang gửi... / Chưa gửi (kèm lý do lỗi)
+
+    def _wait_qr(self):
+        other = self.app.qr_login_tab()
+        who = f" của \"{other.name}\"" if other is not None and other is not self else " của tài khoản khác"
+        self._status(f"Chờ cửa sổ quét QR{who} đóng...", COLOR_WARN)
 
     def _need_login(self):
         self._status("Chờ quét QR trong trình duyệt", COLOR_ERR)
@@ -653,8 +665,8 @@ class AccountTab(ctk.CTkFrame):
         self.btn_login.configure(state=state)
         self.btn_logout.configure(state=state)   # trình duyệt đang mở thì profile bị khóa, không xóa được
         self.entry_max.configure(state=state)    # giới hạn tin/giờ cố định trong suốt lượt gửi
-        # Nút Dừng chỉ có tác dụng khi đang gửi (đăng nhập thì đóng trình duyệt để hủy)
-        self.btn_stop.configure(state="normal" if running and self.sender else "disabled")
+        # Nút Dừng: dừng gửi, hoặc hủy đăng nhập
+        self.btn_stop.configure(state="normal" if running and (self.sender or self.logging_in) else "disabled")
         if not running:
             self.sender = None
         self.app.refresh_card(self)
@@ -1133,13 +1145,14 @@ class ZaloSenderApp(ctk.CTk):
         accounts.save(self.accounts)
 
     def qr_login_tab(self) -> "AccountTab | None":
-        """Tab đang đăng nhập (có thể đang hiện cửa sổ quét QR); None nếu không có."""
-        return next((t for t in self.tabs.values() if t.logging_in), None)
+        """Tab đang giữ cửa sổ quét QR (khi Đăng nhập hoặc Gửi); None nếu không có."""
+        owner = zalo_client.qr_owner()
+        if owner is None:
+            return None
+        return next((t for t in self.tabs.values() if accounts.profile_dir(t.account) == owner), None)
 
     def _login_next(self, queue: list[AccountTab]):
-        if queue and self.qr_login_tab() is not None:   # đang có cửa sổ QR mở bằng nút riêng -> chờ xong
-            self.after(1000, self._login_next, queue)
-            return
+        # Lần lượt từng tài khoản (on_done gọi tài khoản kế tiếp); đang có cửa sổ QR khác thì cổng QR tự xếp hàng
         while queue:
             tab = queue.pop(0)
             # có thể đã bị xóa / đang chạy / vừa đăng nhập bằng nút riêng trong lúc chờ

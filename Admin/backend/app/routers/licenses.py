@@ -25,9 +25,24 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def duration_label(lic: License) -> str:
+    """Nhan cot "Thoi han" (web + CSV): "N ngày" khi han van dung = ngay tao + goi N ngay; "Tự đặt" khi admin da
+    doi han (sua ngay / gia han, ke ca key sua truoc khi co quy tac nay); "Vĩnh viễn" khi khong co han."""
+    if lic.expires_at is None:
+        return "Vĩnh viễn"
+    if lic.duration_days and lic.created_at is not None:
+        aware = lambda d: d if d.tzinfo else d.replace(tzinfo=timezone.utc)  # noqa: E731  (SQLite tra ve naive)
+        expected = aware(lic.created_at) + timedelta(days=lic.duration_days)
+        # lech vai giay giua gio may chu va gio DB luc tao key; admin sua tay (ke ca chi lech vai gio) -> "Tự đặt"
+        if abs((aware(lic.expires_at) - expected).total_seconds()) < 600:
+            return f"{lic.duration_days} ngày"
+    return "Tự đặt"
+
+
 def _out(lic: License) -> LicenseOut:
     out = LicenseOut.model_validate(lic)
     out.created_by_username = lic.created_by.username if lic.created_by else None
+    out.duration_label = duration_label(lic)
     return out
 
 
@@ -149,7 +164,7 @@ def export_csv(search: str | None = None, plan: str | None = None, status: str |
         w.writerow([r.license_key, config.PRODUCTS.get(r.product, r.product),
                     "1 máy cố định" if single else r.plan, "" if single else r.max_accounts, r.user.full_name, r.user.email or "", r.user.phone or "",
                     STATUS_LABEL.get(r.status, r.status),
-                    f"{r.duration_days} ngày" if r.duration_days else "Vĩnh viễn",
+                    duration_label(r),
                     fmt(r.expires_at) or "Vĩnh viễn", f"{len(r.devices)}/{r.max_devices}",
                     " ; ".join(d.machine_id for d in r.devices), fmt(r.activated_at),
                     r.created_by.username if r.created_by else "", fmt(r.created_at), r.note or ""])
@@ -182,9 +197,13 @@ def create_licenses(body: LicenseCreate, db: Session = Depends(get_db), me: Admi
         key = generate_license_key()
         while db.scalar(select(License.id).where(License.license_key == key)):
             key = generate_license_key()
-        # expires_at do trigger tinh: created_at + duration_days
+        # han = luc tao + duration_days (trigger Supabase cung tinh y vay khi expires_at con trong; dat san o day de
+        # moi DB - ca SQLite khi test - cho cung ket qua)
+        # 1 dong ho cho ca ngay tao lan han (duration_label so sanh 2 gia tri nay)
+        made_at = _now()
+        expires = made_at + timedelta(days=body.duration_days) if body.duration_days else None
         lic = License(license_key=key, user_id=user.id, product=body.product, plan=plan, max_accounts=max_accounts,
-                      max_devices=max_devices, duration_days=body.duration_days,
+                      max_devices=max_devices, duration_days=body.duration_days, expires_at=expires, created_at=made_at,
                       note=body.note, created_by_id=me.id)
         db.add(lic)
         created.append(lic)
@@ -213,7 +232,7 @@ def update_license(license_id: int, body: LicenseUpdate, db: Session = Depends(g
         lic.expires_at = None
         lic.duration_days = None
     elif body.expires_at is not None:
-        lic.expires_at = body.expires_at
+        lic.expires_at = body.expires_at   # giu duration_days (goi da ban); nhan "Tự đặt" do duration_label tinh
     return _save(db, lic)
 
 

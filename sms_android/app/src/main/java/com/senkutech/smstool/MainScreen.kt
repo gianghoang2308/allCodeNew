@@ -51,7 +51,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -571,6 +571,7 @@ private fun TemplatePickDialog(title: String, onDismiss: () -> Unit, onPick: (Te
     val all by AppState.templates.collectAsState()
     val group by AppState.currentGroup.collectAsState()
     val templates = all.filter { it.group == group }
+    var adding by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontSize = 18.sp) },
@@ -588,8 +589,25 @@ private fun TemplatePickDialog(title: String, onDismiss: () -> Unit, onPick: (Te
             }
             }
         },
-        confirmButton = {},
+        confirmButton = { TextButton(onClick = { adding = true }) { Text("+ Thêm mới") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } },
+    )
+    if (adding) NewTemplateDialog(onDismiss = { adding = false })
+}
+
+/** Popup "Thêm mới" mẫu vào tab nhóm đang mở; lưu xong mẫu hiện ngay trong danh sách. */
+@Composable
+private fun NewTemplateDialog(onDismiss: () -> Unit) {
+    val group by AppState.currentGroup.collectAsState()
+    MessageDialog(
+        title = "Thêm mẫu mới (${Tpl.GROUPS[group]})",
+        initialName = "",
+        initialText = "",
+        customer = null,
+        onDismiss = onDismiss,
+        onSave = { name, text, _ ->
+            AppState.putTemplate(null, Template(name, text, group)).also { if (it) onDismiss() }
+        },
     )
 }
 
@@ -642,7 +660,9 @@ private fun TemplatesScreen(onBack: () -> Unit, onPopup: (Popup) -> Unit) {
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Quay lại") } },
             )
         },
-        floatingActionButton = { FloatingActionButton(onClick = { editIndex = -1 }) { Icon(Icons.Filled.Add, "Thêm mẫu") } },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(onClick = { editIndex = -1 }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Thêm mới") })
+        },
     ) { pad ->
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
@@ -680,14 +700,8 @@ private fun TemplatesScreen(onBack: () -> Unit, onPopup: (Popup) -> Unit) {
             customer = sample,
             onDismiss = { editIndex = null },
             onSave = { name, text, _ ->
-                if (templates.withIndex().any { (j, x) -> j != i && Tpl.norm(x.name) == Tpl.norm(name) }) false
-                else {
-                    val list = templates.toMutableList()
-                    if (t == null) list.add(Template(name, text, group)) else list[i] = t.copy(name = name, text = text)
-                    AppState.saveTemplates(list)
-                    editIndex = null
-                    true
-                }
+                AppState.putTemplate(i.takeIf { t != null }, t?.copy(name = name, text = text) ?: Template(name, text, group))
+                    .also { if (it) editIndex = null }
             },
         )
     }

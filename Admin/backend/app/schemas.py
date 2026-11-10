@@ -184,6 +184,7 @@ class LicenseOut(BaseModel):
     user: UserBrief
     devices: list[DeviceOut] = []
     created_by_username: str | None = None
+    duration_label: str = ""   # "N ngày" / "Tự đặt" / "Vĩnh viễn" - giong cot "Thời hạn" trong CSV
 
 
 class LogOut(BaseModel):

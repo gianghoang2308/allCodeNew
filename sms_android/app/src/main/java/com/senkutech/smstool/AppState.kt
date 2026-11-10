@@ -1,11 +1,20 @@
 package com.senkutech.smstool
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
@@ -75,11 +84,61 @@ object AppState {
     private val prefs by lazy { ctx.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     private val templatesFile by lazy { File(ctx.filesDir, "sms_templates.json") }
     private val historyFile by lazy { File(ctx.filesDir, "history.jsonl") }
+    private val sessionFile by lazy { File(ctx.filesDir, "session.json") }
 
     fun init(context: Context) {
         if (::ctx.isInitialized) return
         ctx = context.applicationContext
         templates.value = loadTemplates()
+        // Đọc danh sách đã lưu ở luồng nền (file lớn không làm đơ lúc mở app), xong mới bắt đầu theo dõi để lưu
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            loadSession()
+            // Danh sách đổi (nhập file, sửa, tích chọn, trạng thái gửi) -> ghi ngay, sau đó tối đa 1 lần/giây và luôn
+            // ghi trạng thái mới nhất (conflate). Mỗi lần ghi mã hóa cả danh sách (không cache để khỏi giữ thêm 1 bản
+            // trong RAM), chạy ở luồng nền. Lúc gửi, SendService gọi saveNow() trước mỗi tin để khỏi gửi trùng.
+            // Không bỏ lần phát đầu: file nhập ngay lúc vừa đọc xong cũng được lưu (lưu lại y nguyên thì vô hại)
+            combine(rows, chips, fileName) { r, c, f -> Session.Data(f, c, r) }.conflate().collect {
+                saveSession(it)
+                delay(1000)
+            }
+        }
+    }
+
+    /** Chưa đọc xong danh sách đã lưu thì không ghi (tránh ghi đè danh sách cũ bằng danh sách rỗng). */
+    @Volatile private var loaded = false
+
+    private fun loadSession() {
+        try { readSession() } finally { loaded = true }
+    }
+
+    private fun readSession() {
+        val d = runCatching { sessionFile.readText() }.getOrNull()?.let(Session::decode) ?: return
+        synchronized(this) {
+            if (fileName.value.isNotEmpty() || rows.value.isNotEmpty()) return   // vừa nhập file mới trong lúc đọc
+            chips.value = d.chips
+            rows.value = d.rows
+            fileName.value = d.fileName
+        }
+    }
+
+    private var lastSaved = 0L   // độ dài + hash của lần ghi trước (không giữ cả chuỗi trong RAM)
+
+    /** Ghi ngay danh sách hiện tại (gọi trước khi gửi 1 tin: app bị tắt ngay sau đó cũng không gửi trùng). */
+    fun saveNow() = saveSession(Session.Data(fileName.value, chips.value, rows.value))
+
+    @Synchronized
+    private fun saveSession(d: Session.Data) {
+        if (!loaded) return
+        runCatching {
+            val text = Session.encode(d)
+            val sig = (text.length.toLong() shl 32) or (text.hashCode().toLong() and 0xffffffffL)
+            if (sig == lastSaved) return
+            val tmp = File(sessionFile.path + ".tmp")
+            tmp.writeText(text)
+            // Thay file cũ trong 1 bước: lỗi giữa chừng thì file cũ vẫn còn nguyên, không bao giờ mất danh sách
+            Files.move(tmp.toPath(), sessionFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            lastSaved = sig
+        }
     }
 
     var delaySeconds: Int
@@ -117,7 +176,7 @@ object AppState {
         val skip = canon.values.toMutableSet()
         msgCol?.let { skip.add(it) }
         headers.forEachIndexed { i, h -> if (h in Tpl.IGNORED_COLUMNS) skip.add(i) }
-        chips.value = Tpl.PLACEHOLDER_LABELS.filterKeys { it in canon }.toList() +
+        val newChips = Tpl.PLACEHOLDER_LABELS.filterKeys { it in canon }.toList() +
             originals.indices.filter { headers[it].isNotEmpty() && it !in skip }.map { originals[it] to originals[it] }
 
         val tpls = templates.value
@@ -154,8 +213,11 @@ object AppState {
                 detail = if (done) "Đã gửi (theo file Excel)" else if (unsure) "Theo file Excel: kiểm tra app Tin nhắn trước khi gửi lại" else "",
             ))
         }
-        rows.value = result
-        fileName.value = name
+        synchronized(this) {   // không để danh sách cũ (đang đọc ở luồng nền) đè lên file vừa nhập
+            chips.value = newChips
+            rows.value = result
+            fileName.value = name
+        }
         return ImportResult(result.size, result.count { it.template.endsWith("(tự động)") },
             result.count { it.message.isEmpty() }, result.count { it.error.isNotEmpty() })
     }
@@ -209,6 +271,16 @@ object AppState {
         Tpl.mergeLoaded(items, objs.any { it.has("group") })
     } catch (e: Exception) {
         Tpl.DEFAULT_TEMPLATES
+    }
+
+    /** Thêm mẫu (index = null) hoặc thay mẫu thứ index. false nếu trùng tên với mẫu khác (không lưu). */
+    fun putTemplate(index: Int?, t: Template): Boolean {
+        val list = templates.value.toMutableList()
+        val i = index?.takeIf { it in list.indices }
+        if (list.withIndex().any { (j, x) -> j != i && Tpl.norm(x.name) == Tpl.norm(t.name) }) return false
+        if (i == null) list.add(t) else list[i] = t
+        saveTemplates(list)
+        return true
     }
 
     fun saveTemplates(list: List<Template>) {

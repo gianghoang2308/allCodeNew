@@ -76,6 +76,7 @@ class SendService : Service() {
                 if (stopRequested) break
                 val c = AppState.rows.value.firstOrNull { it.id == id } ?: continue
                 AppState.update(id) { it.copy(status = Status.SENDING, detail = "") }
+                AppState.saveNow()   // "Đang gửi" nằm trong file trước khi email đi: app bị tắt cũng không gửi trùng
                 stopReason = sendOne(smtp, acc, c)
                 AppState.progress.value = (n + 1) to ids.size
                 notify(n + 1, ids.size)

@@ -132,6 +132,7 @@ class SendService : Service() {
         val sent = ArrayList(parts.indices.map { pi(ACTION_SENT, it) })
         val delivered = ArrayList(parts.indices.map { pi(ACTION_DELIVERED, it) })
         AppState.track(c.id, seq, parts.size)
+        AppState.saveNow()   // "Đang gửi" + bỏ tích nằm trong file trước khi tin đi: app bị tắt cũng không gửi trùng
         if (parts.size == 1) sms.sendTextMessage(phone, null, parts[0], sent[0], delivered[0])
         else sms.sendMultipartTextMessage(phone, null, parts, sent, delivered)
     }

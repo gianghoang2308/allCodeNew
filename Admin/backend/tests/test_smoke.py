@@ -1,4 +1,6 @@
 """Smoke/regression test cho backend Admin (SQLite tam, xem conftest.py). Chay: .venv\\Scripts\\python -m pytest tests"""
+import csv
+import io
 import re
 import typing
 from datetime import datetime, timedelta, timezone
@@ -411,3 +413,50 @@ def test_admins_permissions(client, auth):
     client.patch(f"/api/admins/{sid}", headers=auth, json={"password": "Changed123"})
     assert client.get("/api/auth/me", headers=staff).status_code == 401   # bi dang xuat
     assert client.delete(f"/api/admins/{sid}", headers=auth).status_code == 200
+
+
+def test_export_duration_column(client, auth):
+    """Cột "Thời hạn" trong CSV + duration_days: admin tự đặt ngày hết hạn -> "Tự đặt" (cả key vĩnh viễn lẫn key
+    theo gói N ngày); sửa ghi chú / chọn Vĩnh viễn / gia hạn không làm sai nhãn."""
+    perm = _create(client, auth, product="sms").json()[0]
+    edited = _create(client, auth, product="email").json()[0]
+    monthly = _create(client, auth, product="zalo", plan="basic", duration_days=30).json()[0]
+    pkg_edited = _create(client, auth, product="zalo", plan="basic", duration_days=30).json()[0]
+    to_perm = _create(client, auth, product="zalo", plan="basic", duration_days=90).json()[0]
+    exp = datetime.now(timezone.utc) + timedelta(days=365)
+    for k in (edited, pkg_edited):
+        r = client.patch(f"/api/licenses/{k['id']}", headers=auth, json={"expires_at": exp.isoformat()})
+        assert r.status_code == 200 and r.json()["duration_label"] == "Tự đặt", r.text
+    r = client.patch(f"/api/licenses/{monthly['id']}", headers=auth, json={"note": "chi sua ghi chu"})
+    assert r.json()["duration_days"] == 30   # khong gui han moi -> giu goi
+    r = client.patch(f"/api/licenses/{to_perm['id']}", headers=auth, json={"clear_expiry": True})
+    assert r.json()["duration_days"] is None and r.json()["expires_at"] is None
+    r = client.get("/api/licenses/export", headers=auth)
+    assert r.status_code == 200
+    rows = {row[0]: row for row in csv.reader(io.StringIO(r.text.lstrip("﻿")))}
+    col = lambda k: rows[k["license_key"]][8]  # noqa: E731
+    assert col(perm) == "Vĩnh viễn" and col(to_perm) == "Vĩnh viễn"
+    assert col(edited) == "Tự đặt" and col(pkg_edited) == "Tự đặt"
+    assert col(monthly) == "30 ngày"
+    # web hien cung nhan voi CSV
+    labels = {k["license_key"]: k["duration_label"] for k in client.get("/api/licenses", headers=auth).json()}
+    assert labels[monthly["license_key"]] == "30 ngày" and labels[edited["license_key"]] == "Tự đặt"
+    assert labels[perm["license_key"]] == "Vĩnh viễn"
+
+
+def test_duration_label_renew_and_legacy(client, auth):
+    """Gia hạn -> "Tự đặt". Key sửa ngày trước khi có quy tắc (còn duration_days nhưng hạn lệch gói) -> "Tự đặt"."""
+    from app.models import License
+    from app.routers.licenses import duration_label
+    k = _create(client, auth, product="zalo", plan="basic", duration_days=30).json()[0]
+    r = client.post(f"/api/licenses/{k['id']}/renew", headers=auth, json={"days": 365})
+    assert r.status_code == 200 and r.json()["duration_label"] == "Tự đặt", r.text
+    assert r.json()["duration_days"] == 30   # vẫn giữ gói đã bán
+    now = datetime.now(timezone.utc)
+    legacy = License(duration_days=30, created_at=now, expires_at=now + timedelta(days=400))
+    assert duration_label(legacy) == "Tự đặt"
+    pkg = License(duration_days=90, created_at=now.replace(tzinfo=None), expires_at=now + timedelta(days=90))
+    assert duration_label(pkg) == "90 ngày"
+    assert duration_label(License(duration_days=None, created_at=now, expires_at=None)) == "Vĩnh viễn"
+    # sửa tay chỉ lệch vài giờ (vd: chọn 00:00 cùng ngày) vẫn là "Tự đặt"
+    assert duration_label(License(duration_days=30, created_at=now, expires_at=now + timedelta(days=30, hours=-5))) == "Tự đặt"

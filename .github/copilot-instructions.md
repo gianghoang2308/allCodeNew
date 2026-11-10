@@ -1,10 +1,11 @@
 # Copilot instructions for this repository
 
-## Repository context
+## Repository scope
 
-- This repo is a small multi-project workspace. The main app under active development is `Admin/`, which contains a FastAPI backend (`Admin/backend`) and a Vite/React frontend (`Admin/frontend`).
-- Other folders in this repo (`ClaudeSpamZalo`, `sms_gateway_tool`, `SendingEmail`) are separate standalone tools and are not part of the same stack as the main admin app.
-- For most code changes, work inside `Admin/` and keep the Supabase/PostgreSQL schema in `Admin/supabase/migrations/` aligned with any model or API changes.
+- This repo is a multi-project workspace. Most feature work belongs in `Admin/`.
+- `Admin/backend` is a FastAPI + SQLAlchemy service for the license admin dashboard.
+- `Admin/frontend` is a Vite + React app for the admin UI.
+- Other folders such as `ClaudeSpamZalo`, `sms_gateway_tool`, and `SendingEmail` are separate tools and are not part of the same app stack unless the task explicitly calls for them.
 
 ## Build, test, and validation commands
 
@@ -13,13 +14,12 @@
 ```bash
 cd Admin/frontend
 npm install
-npm run dev     # Vite dev server at http://localhost:5173
-npm run build   # production build
+npm run dev      # http://localhost:5173
+npm run build    # production bundle
 ```
 
-- `package.json` does not define a lint script or a test runner.
-- There is no single-test command in this repo for the frontend.
-- For a quick smoke check, run the app and verify the dashboard loads through the Vite dev server.
+- There is no dedicated frontend lint or test script in `package.json`.
+- For quick validation, run `npm run build` and smoke-test the app in the Vite dev server.
 
 ### Backend (`Admin/backend`)
 
@@ -28,50 +28,79 @@ cd Admin/backend
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
-copy .env.example .env    # update DATABASE_URL, JWT_SECRET, and related values
-set DEV=1 && python run.py
+copy .env.example .env
+# edit .env: DATABASE_URL, JWT_SECRET, DEFAULT_ADMIN_PASSWORD, FRONTEND_URL, CORS_ORIGINS
+set DEV=1 && python run.py   # http://localhost:8000
 ```
 
-- The API runs on `http://localhost:8000` and the OpenAPI docs are available at `/docs`.
-- A minimal backend smoke check is:
+- API docs are available at `http://localhost:8000/docs`.
+- Minimal smoke check:
 
 ```bash
 curl http://localhost:8000/api/health
 ```
 
-- There is no backend pytest/lint configuration in this repo; validation is currently by app startup plus health checks and manual API usage.
+### Automated backend tests
+
+```bash
+cd Admin/backend
+.venv\Scripts\python -m pytest tests
+```
+
+Single-test example:
+
+```bash
+cd Admin/backend
+.venv\Scripts\python -m pytest tests/test_smoke.py -k "login_ok_and_me"
+```
+
+- The project includes backend pytest coverage in `Admin/backend/tests/`.
+- SQLite is only a dev/test fallback; production must use PostgreSQL/Supabase and is enforced via config checks.
 
 ## High-level architecture
 
 ### Admin app
 
-- `Admin/backend/app/main.py` creates the FastAPI app, wires CORS, registers routers, and seeds the default super admin during startup.
-- `Admin/backend/app/database.py` configures SQLAlchemy and PostgreSQL connection settings; it includes Supabase-specific SSL and transaction-pooler handling.
-- `Admin/backend/app/models.py` mirrors the database schema defined in `Admin/supabase/migrations/`. Schema changes are migration-driven; do not rely on ORM auto-creation for production schema updates.
-- `Admin/backend/app/routers/` organizes logic by domain:
-  - `auth.py`: login, password reset, JWT/session handling
+- `Admin/backend/app/main.py` creates the FastAPI app, wires CORS, registers routers, and seeds the default super-admin during startup.
+- `Admin/backend/app/database.py` configures SQLAlchemy and the database connection, including Supabase SSL and transaction-pooler handling.
+- `Admin/backend/app/config.py` is the central environment-driven config: database URL, JWT settings, default admin values, product definitions, plans, and CORS.
+- `Admin/backend/app/routers/` groups the API by domain:
+  - `auth.py`: login, JWT/session handling, password reset flows
   - `admins.py`: admin management and authorization rules
   - `users.py`: customer/user records
-  - `licenses.py`: license creation, activation, expiry, lock/revoke flows, exports, and stats
-- `Admin/backend/app/security.py` handles password hashing, JWT creation/verification, and license-generation rules.
-- `Admin/backend/app/schemas.py` defines request/response validation for API payloads.
-- `Admin/frontend/src/api.js` is the shared data layer for all frontend pages; it centralizes JWT storage, fetch requests, and consistent error handling.
-- `Admin/frontend/src/pages/` contains the dashboard screens for authentication, admin management, customer management, and license management.
-- `Admin/frontend/vite.config.js` configures the dev server and proxies `/api` traffic to the backend.
+  - `licenses.py`: key generation, activation, expiry, lock/revoke flows, exports, and logs
+- `Admin/backend/app/security.py` contains password hashing, JWT creation/verification, and license-generation rules.
+- `Admin/backend/app/schemas.py` defines request/response validation contracts for the API.
+- `Admin/backend/app/models.py` matches the database schema used by the app.
+
+### Frontend
+
+- `Admin/frontend/src/api.js` is the shared data layer; it centralizes JWT storage, fetch logic, and consistent JSON/error handling. Prefer it over ad hoc fetch code in page components.
+- `Admin/frontend/src/pages/` contains the dashboard screens for login, forgot password, admin management, customer records, and license operations.
+- `Admin/frontend/src/App.jsx` decides which screen/tab to render based on auth state and the reset-password hash flow.
+- `Admin/frontend/vite.config.js` proxies `/api/*` traffic to the backend during local development.
 
 ### Data and deployment model
 
-- The app expects a PostgreSQL/Supabase database and stores configuration in `.env` files rather than hard-coded connection strings.
-- `Admin/supabase/migrations/` is the source of truth for database schema; backend code is aligned to it.
-- `Admin/Dockerfile` builds one container (React build served by FastAPI) and `Admin/hostless.yaml` configures the hostless.cloud deployment; the database URL and secrets are environment variables on hostless (see `Admin/README.md`).
-- License rules, product categories, and account limits are configured in `Admin/backend/app/config.py`.
+- The app expects PostgreSQL/Supabase; schema is managed via migration files in `Admin/supabase/migrations/`.
+- `Admin/supabase/migrations/` is the source of truth for the schema. Do not assume SQLAlchemy auto-creates tables in production.
+- Deployment is a single-container setup: `Admin/Dockerfile` serves the built React frontend and the FastAPI backend from the same app process.
+- `Admin/hostless.yaml` configures the deployment environment and expects env vars such as `DATABASE_URL`, `JWT_SECRET`, `DEFAULT_ADMIN_PASSWORD`, and `FRONTEND_URL` to be supplied by the hosting platform.
 
 ## Key conventions
 
-- Keep work scoped to the `Admin/` app unless the task explicitly concerns another project in the repo.
-- Use the `Admin/backend/.env` file (copied from `.env.example`) for local environment settings; do not hardcode secrets or database URLs.
-- Do not assume the database is created by SQLAlchemy. The project depends on migration files in `Admin/supabase/migrations/` and the DB must already exist.
-- The app uses Vietnamese labels and user-facing text in several UI and API flows. Preserve the existing language and business terminology when making changes.
-- Frontend state and API calls intentionally go through `Admin/frontend/src/api.js`; prefer extending that abstraction instead of creating ad hoc fetch logic in pages.
-- The default super-admin is created on backend startup via `main.py`; keep that bootstrap behavior intact when touching auth or startup logic.
-- This project is a business/admin dashboard, not a generic CRUD scaffold: license lifecycle, plan limits, activation rules, and permissions are domain-specific constraints to respect during changes.
+- Keep work inside `Admin/` unless the task explicitly concerns another project in the repo.
+- Use environment variables from `Admin/backend/.env` (copied from `.env.example`); do not hardcode database URLs, secrets, or hostnames.
+- Preserve the project’s business rules: license lifecycle, product types, plan limits, machine-binding logic, and permissions are domain-specific and should not be treated as generic CRUD.
+- Keep `Admin/backend/app/config.py`, `Admin/frontend/src/api.js`, and the migration files in `Admin/supabase/migrations/` aligned whenever product names, plans, or validation rules change.
+- The default super-admin is created on backend startup in `main.py`; keep that bootstrap behavior intact when touching auth or startup logic.
+- Prefer existing abstractions over new fetch logic: frontend state and API calls should go through `src/api.js`; backend routes should remain organized by domain in `app/routers/`.
+- Use the app’s Vietnamese labels and terminology (`Zalo`, `SMS`, `Email`, `Super Admin`, etc.) when making user-visible changes.
+- SQLite is only for local testing and must be explicit via `ALLOW_SQLITE=1`; do not rely on it for production work.
+
+## Working style for this repo
+
+- If a change affects the database schema, update the matching migration and keep the backend model/config in sync.
+- When a bug spans the frontend and backend, trace the request through `src/api.js` and the matching router/service rather than patching only one side.
+- For auth/password-reset changes, preserve the existing startup bootstrap and token invalidation behavior.
+- For deployment or reverse-proxy concerns, keep the hostless single-container behavior in mind: `/api/*` should remain API-only and the frontend should be served from the built static bundle.

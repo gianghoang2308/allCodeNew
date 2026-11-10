@@ -39,10 +39,11 @@ def save_history(profile_dir: str, history: list[float]) -> None:
 class BatchSender:
     def __init__(self, store: ContactStore, on_status=None, on_login_needed=None, on_profile=None,
                  profile_dir: str = cfg.PROFILE_DIR, headless: bool = cfg.DEFAULT_HEADLESS,
-                 max_per_hour: int = cfg.DEFAULT_MAX_PER_HOUR, on_quota=None, on_wait=None):
+                 max_per_hour: int = cfg.DEFAULT_MAX_PER_HOUR, on_quota=None, on_wait=None, on_wait_qr=None):
         """
         on_status(idx, status): gọi mỗi khi trạng thái 1 dòng đổi (từ thread gửi).
         on_login_needed(): gọi khi cần người dùng quét QR.
+        on_wait_qr(): cần quét QR nhưng tài khoản khác đang mở cửa sổ QR -> đang xếp hàng chờ.
         on_profile(info): gọi sau khi vào được Zalo, info như ZaloClient.get_profile().
         on_quota(sent): số tin đã gửi trong 1 giờ qua (gọi lúc bắt đầu và sau mỗi tin thành công).
         on_wait(seconds, remaining): đủ max_per_hour tin/giờ -> chờ thêm `seconds` giây rồi tự gửi đợt tiếp,
@@ -57,6 +58,7 @@ class BatchSender:
         self.max_per_hour = max_per_hour
         self.on_quota = on_quota
         self.on_wait = on_wait
+        self.on_wait_qr = on_wait_qr
         self._history: list[float] = []
         self._stop = threading.Event()
 
@@ -102,7 +104,7 @@ class BatchSender:
             self.on_quota(len(self._history))
 
     def run(self, indices, delay: int, skip_done: bool = False, limit: int | None = None):
-        """Trả về (thành công, thất bại)."""
+        """Trả về (thành công, thất bại). Raise LoginCancelled nếu bấm Dừng khi đang chờ cửa sổ QR khác."""
         self._stop.clear()
         todo = [i for i in indices
                 if not (skip_done and self.store.status(i) == cfg.STATUS_OK)]
@@ -115,7 +117,8 @@ class BatchSender:
 
         success = failed = 0
         with ZaloClient(self.profile_dir, headless=self.headless) as client:
-            client.open_and_login(self.on_login_needed)
+            # Bấm Dừng khi đang chờ cửa sổ QR của tài khoản khác -> raise LoginCancelled (chưa gửi tin nào)
+            client.open_and_login(self.on_login_needed, self.on_wait_qr, self._stop.is_set)
             if self.on_profile:
                 self.on_profile(client.get_profile())
 

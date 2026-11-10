@@ -26,7 +26,7 @@ class FakeClient:
     def __exit__(self, *a):
         return False
 
-    def open_and_login(self, on_login_needed=None):
+    def open_and_login(self, on_login_needed=None, on_wait_qr=None, should_stop=None):
         self.login_called = True
 
     def get_profile(self):

@@ -20,7 +20,7 @@ function Expiry({ l }) {
     <>
       <div>{fmtDate(l.expires_at)}</div>
       <div className={`small ${left <= 0 ? 'text-red' : left <= 7 ? 'text-amber' : 'muted'}`}>
-        {left > 0 ? `còn ${left} ngày` : 'đã hết hạn'}{l.duration_days ? ` · gói ${l.duration_days} ngày` : ''}
+        {left > 0 ? `còn ${left} ngày` : 'đã hết hạn'}{l.duration_label === 'Tự đặt' ? ' · tự đặt hạn' : l.duration_label ? ` · gói ${l.duration_label}` : ''}
       </div>
     </>
   )
