@@ -55,22 +55,30 @@ FIELD_ALIASES = {
     'hoten': ['hoten', 'tên khách', 'họ tên', 'họ tên khách hàng', 'họ và tên', 'tên khách hàng', 'khách hàng', 'tên'],
     'mahd': ['mahd', 'thông tin khoản vay', 'số khoản vay', 'mã hợp đồng', 'mã hđ', 'số hợp đồng', 'hợp đồng'],
     'han': ['han', 'hanthanhtoan', 'hạn thanh toán', 'hạn', 'ngày đến hạn', 'ngày thanh toán'],
-    'sotien': ['sotien', 'od', 'số tiền', 'số tiền thanh toán', 'số tiền cần thanh toán', 'tiền'],
+    'sotien': ['sotien', 'od', 'số tiền', 'số tiền thanh toán', 'số tiền thanh toán tối thiểu', 'số tiền cần thanh toán', 'tiền'],
+    'tongduno': ['tongduno', 'tổng tiền quá hạn', 'tong tien qua han', 'tổng dư nợ', 'tong du no', 'dư nợ', 'du no', 'total debt', 'outstanding balance'],
+    'makh': ['makh', 'mã khách hàng', 'ma khach hang', 'mã kh', 'cif'],
+    'lh': ['lh', 'sđt liên hệ', 'sdt liên hệ', 'sdt lien he', 'số điện thoại liên hệ', 'số điện thoại người nộp tiền'],
     'noidung': ['noidung', 'nội dung', 'message', 'tin nhắn'],
     'songay': ['songay', 'dpd ld', 'dpd_ld', 'số ngày quá hạn', 'số ngày quá hạ', 'so ngay qua han', 'dpd', 'số ngày'],
 }
-FORMATTERS = {'sdt': normalize_phone, 'han': format_date, 'sotien': format_money,
+FORMATTERS = {'sdt': normalize_phone, 'han': format_date, 'sotien': format_money, 'tongduno': format_money,
               'songay': lambda v: re.sub(r'\.0+$', '', v)}
 # Cột chỉ để đánh số, không thành nút chèn biến
 IGNORED_COLUMNS = {'stt', 'tt'}
 
 # Biến dùng được trong nội dung tin nhắn, ví dụ "Kính gửi {hoten}" -> nhãn hiện trên nút chèn
 PLACEHOLDER_LABELS = {'hoten': 'Tên khách', 'mahd': 'Số hợp đồng', 'han': 'Hạn thanh toán',
-                      'sotien': 'Số tiền', 'songay': 'Số ngày quá hạn', 'sdt': 'SĐT'}
+                      'sotien': 'Số tiền thanh toán tối thiểu', 'songay': 'Số ngày quá hạn', 'sdt': 'SĐT',
+                      'tongduno': 'Tổng tiền quá hạn', 'makh': 'Mã khách hàng', 'lh': 'SĐT liên hệ'}
+# SĐT người nộp tiền liên hệ (biến {lh}): mặc định khi file Excel không có cột SĐT liên hệ
+DEFAULT_CONTACT_PHONE = '0964.598.194'
 PLACEHOLDERS = list(PLACEHOLDER_LABELS)
 # Dữ liệu giả để xem trước mẫu khi chưa import Excel
 SAMPLE_VALUES = {'hoten': 'Nguyễn Văn A', 'mahd': 'HD000123', 'han': '20/11/2026',
-                 'sotien': '2.000.000', 'songay': '15', 'sdt': '0901234567'}
+                 'sotien': '2.000.000', 'songay': '15', 'sdt': '0901234567', 'tongduno': '10.000.000',
+                 'makh': 'KH000123', 'lh': DEFAULT_CONTACT_PHONE}
+SHORT_FIELD_ALIASES = {'ten': 'hoten', 'hd': 'mahd', 'dpd': 'songay', 'min': 'sotien', 'dn': 'tongduno'}
 
 
 # {bất kỳ tên cột Excel nào}, ví dụ {hoten}, {Họ tên khách hàng}, {địa chỉ}
@@ -80,6 +88,8 @@ PLACEHOLDER_RE = re.compile(r'\{([^{}\n]+)\}')
 def field_for(name: str) -> str | None:
     """Tên biến -> trường chuẩn (hoten, mahd...) nếu là tên ngắn hoặc 1 tên cột quen thuộc."""
     n = _norm(name)
+    if n in SHORT_FIELD_ALIASES:
+        return SHORT_FIELD_ALIASES[n]
     if n in PLACEHOLDER_LABELS:
         return n
     return next((f for f in PLACEHOLDERS if n in FIELD_ALIASES[f]), None)
@@ -115,17 +125,11 @@ def find_template(name: str, templates: list[dict]) -> dict | None:
 
 
 def template_for_days(days: int | None, templates: list[dict]) -> dict | None:
-    """Quy tắc tự chọn mẫu theo số ngày quá hạn (tên mẫu thứ 2 là tên mẫu cũ của tool)."""
+    """Tự chọn nhóm mẫu theo số ngày quá hạn."""
     if days is None:
         return None
-    # Ưu tiên mẫu VPB; chưa có (bị xóa / đổi tên) thì dùng mẫu cũ
-    names = (['VPB - Nhắc trước hạn', 'Nhắc trước hạn', 'Sắp đến hạn'] if days < 0 else
-             ['VPB - Thông báo đến hạn', 'Đến hạn', 'Nhắc thanh toán'] if days == 0 else
-             ['VPB - Quá hạn 1-10 ngày', 'Quá hạn'] if days <= 10 else
-             ['VPB - Cảnh báo quá hạn', 'Quá hạn'] if days <= 30 else
-             ['VPB - Quá hạn ảnh hưởng tín dụng', 'Quá hạn kéo dài'] if days <= 90 else
-             ['VPB - Thông báo cuối', 'Thông báo cuối'])
-    return next((t for t in map(lambda n: find_template(n, templates), names) if t), None)
+    group = 'notice' if days <= 10 else 'request' if days <= 30 else 'warning'
+    return next((t for t in templates if t.get('group') == group), None)
 
 
 def fill_placeholders(text: str, get) -> str:
@@ -154,6 +158,7 @@ class ContactStore:
         self.df.columns = keys
         self._cols = {field: next((a for a in names if a in self.df.columns), None)
                       for field, names in FIELD_ALIASES.items()}
+        self._drop_blank_rows()
         if 'trangthai' not in self.df.columns:
             self.df['trangthai'] = cfg.STATUS_PENDING
         else:   # file chuẩn có sẵn cột Trạng thái nhưng ô trống
@@ -173,6 +178,15 @@ class ContactStore:
                 if status != cfg.STATUS_OK and raw and (pd.isna(note) or not str(note).strip()):
                     self.df.at[idx, 'thongbao'] = raw
 
+    def _drop_blank_rows(self):
+        """Bỏ dòng thừa (không có tên, số hợp đồng lẫn SĐT) để không chặn gửi vì thiếu dữ liệu."""
+        cols = [self._cols.get(f) for f in ('hoten', 'mahd', 'sdt')]
+        cols = [c for c in cols if c]
+        if not cols:
+            return
+        blank = self.df[cols].apply(lambda s: s.isna() | (s.astype(str).str.strip() == "")).all(axis=1)
+        self.df = self.df[~blank]
+
     def __len__(self):
         return len(self.df) if self.loaded else 0
 
@@ -185,18 +199,27 @@ class ContactStore:
         """Giá trị đã định dạng để hiển thị/điền vào tin nhắn (ngày dd/mm/yyyy, tiền 2.000.000)."""
         col = self._cols.get(field)
         if not col:
+            if field == 'lh':
+                return DEFAULT_CONTACT_PHONE
+            if field == 'han':   # file không có hạn: suy ra từ số ngày quá hạn
+                days = days_overdue(self.field(idx, 'songay'), '')
+                return '' if days is None else (date.today() - timedelta(days=days)).strftime('%d/%m/%Y')
             return ""
         val = self.df.at[idx, col]
-        if pd.isna(val):
+        val = "" if pd.isna(val) else str(val).strip()
+        if field == 'sotien' and not val:   # ô số tiền tối thiểu để trống = không có khoản tối thiểu
+            return "0"
+        if not val:
             return ""
-        val = str(val).strip()
         return FORMATTERS[field](val) if field in FORMATTERS else val
 
     def value(self, idx: int, name: str) -> str | None:
         """Giá trị của biến {name} cho dòng idx; None nếu file không có cột tương ứng."""
         field = field_for(name)
         if field:
-            return self.field(idx, field) if self._cols.get(field) else None
+            if self._cols.get(field) or field == 'lh' or (field == 'han' and self._cols.get('songay')):
+                return self.field(idx, field)
+            return None
         col = _norm(name)
         if col not in self.df.columns or col in APP_COLUMNS or col == self._cols.get('noidung'):
             return None
@@ -207,7 +230,8 @@ class ContactStore:
 
     def placeholder_chips(self) -> list[tuple[str, str]]:
         """(tên biến để chèn, nhãn nút) cho mọi cột thông tin khách trong file."""
-        chips = [(f, PLACEHOLDER_LABELS[f]) for f in PLACEHOLDERS if self._cols.get(f)]
+        chips = [(f, PLACEHOLDER_LABELS[f]) for f in PLACEHOLDERS
+                 if self._cols.get(f) or f == 'lh' or (f == 'han' and self._cols.get('songay'))]
         mapped = set(self._cols.values())
         for col in self.df.columns:
             if col not in mapped and col not in APP_COLUMNS and col not in IGNORED_COLUMNS:
@@ -226,9 +250,13 @@ class ContactStore:
         text = self.message(idx) if text is None else text
         return fill_placeholders(text, lambda name: self.value(idx, name))
 
-    def unresolved(self, idx: int) -> list[str]:
-        """Các biến {…} trong nội dung dòng idx mà file không có cột tương ứng."""
-        return [m.group(0) for m in PLACEHOLDER_RE.finditer(self.message(idx)) if self.value(idx, m.group(1)) is None]
+    def unresolved(self, idx: int, text: str | None = None) -> list[str]:
+        """Các biến {…} không có cột tương ứng hoặc chưa có giá trị."""
+        message = self.message(idx) if text is None else text
+        return list(dict.fromkeys(
+            m.group(0) for m in PLACEHOLDER_RE.finditer(message)
+            if not str(self.value(idx, m.group(1)) or '').strip()
+        ))
 
     def auto_assign(self, templates: list[dict]) -> int:
         """Sau khi import: ô Nội dung trùng tên mẫu -> thay bằng nội dung mẫu; chữ khác -> giữ nguyên;

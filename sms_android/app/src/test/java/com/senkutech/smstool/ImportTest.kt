@@ -52,13 +52,53 @@ class ImportTest {
     }
 
     @Test
+    fun exportColumnsMatchHeaders() {
+        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        AppState.importTable("t.xlsx", listOf(
+            listOf("Tên khách hàng", "Số hợp đồng", "Mã khách hàng", "Tổng tiền quá hạn", "Số ngày quá hạn",
+                "Số tiền thanh toán tối thiểu", "Số điện thoại", "Email", "Trạng thái"),
+            listOf("Nguyen A", "HD1", "KH1", "5000000", "5", "1000000", "0901234567", "a@x.vn", "Đã gửi"),
+        ))
+        val (h, data) = AppState.exportRows()
+        val row = h.zip(data[0]).toMap()
+        assertEquals(h.size, data[0].size)
+        assertEquals("1", row["STT"])
+        assertEquals("HD1", row["Số hợp đồng"])
+        assertEquals("KH1", row["Mã khách hàng"])
+        assertEquals("Nguyen A", row["Tên khách hàng"])
+        assertEquals("0901234567", row["Số điện thoại"])
+        assertEquals("a@x.vn", row["Email"])
+        assertEquals("Đã gửi", row["Trạng thái"])
+        // Nhập lại file vừa xuất: dòng đã gửi vẫn giữ trạng thái, không bị chọn gửi lại.
+        AppState.importTable("out.xlsx", listOf(h) + data)
+        assertEquals("Đã gửi", Status.label(AppState.rows.value[0].status))
+        assertEquals(false, AppState.rows.value[0].selected)
+    }
+
+    @Test
     fun rules() {
-        assertEquals("Thông báo ngắn", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES, Tpl.daysOverdue("45", ""))?.name)
-        assertEquals("Nhắc trước hạn", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES, -2)?.name)
+        assertEquals("warning", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES, Tpl.daysOverdue("45", ""))?.group)
+        assertEquals("notice", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES, -2)?.group)
         assertEquals("2.000.000", Tpl.formatMoney("2000000"))
         assertEquals("500.000", Tpl.formatMoney("500.000"))
         assertEquals("Ha Manh Cuong Dang", Tpl.removeAccents("Hà Mạnh Cường Đặng"))
         assertTrue(Tpl.smsInfo("Hạ").unicode)
         assertEquals("songay", Tpl.fieldFor("Số ngày quá hạ"))
+    }
+
+    @Test
+    fun importSkipsRowsWithoutCustomerDataAndDefaultsMinimumAmount() {
+        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        AppState.importTable("t.xlsx", listOf(
+            listOf("Họ và tên", "Mã hợp đồng", "Số điện thoại", "Số ngày quá hạn", "Số tiền thanh toán tối thiểu", "Nội dung", "Ghi chú"),
+            listOf("", "", "", "", "", "", "Dòng ghi chú thừa"),
+            listOf("An", "HD1", "0912345678", "5", "", "Tối thiểu {min}, hạn {han}", ""),
+        ))
+
+        assertEquals(1, AppState.rows.value.size)
+        val row = AppState.rows.value.single()
+        assertEquals("0", row.amount)
+        assertEquals("Toi thieu 0, han ${Tpl.deriveDue("5")}", row.rendered)
+        assertEquals("", row.error)
     }
 }

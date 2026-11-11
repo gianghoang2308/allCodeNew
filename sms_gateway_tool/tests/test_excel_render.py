@@ -30,12 +30,31 @@ def test_aliases_phone_zero_and_formats(tmp_path):
     assert a["phone"] == "0912345678" and a["name"] == "Nguyễn Văn An" and a["case"] == "HD1"
     assert a["amount"] == "2.000.000" and a["days"] == "5"
     assert a["template"] == "Excel"
-    assert a["rendered"] == "Chao Nguyen Van An o Ha Noi"   # luôn bỏ dấu khi gửi
+    assert a["rendered"] == "Chao Nguyen Van An o Ha Noi"
     assert a["error"] == ""
     assert ("Địa chỉ", "Địa chỉ") in chips and not any(k == "STT" for k, _ in chips)
     assert b["phone"] == "0987654321"
     # không có số ngày / hạn -> không tự gán được mẫu -> lỗi chưa có nội dung
     assert b["message"] == "" and "Chưa có nội dung" in b["error"]
+
+
+def test_load_skips_rows_without_customer_data_and_defaults_minimum_amount(tmp_path):
+    p = make_xlsx(
+        tmp_path / "blank.xlsx",
+        ["Họ tên", "Mã hợp đồng", "Số điện thoại", "Số ngày quá hạn", "Số tiền thanh toán tối thiểu",
+         "Nội dung", "Ghi chú"],
+        [
+            [None, None, None, None, None, None, "Dòng ghi chú thừa"],
+            ["An", "HD1", "0912345678", 5, None, "Tối thiểu {min}, hạn {han}", None],
+        ],
+    )
+
+    rows, _ = main.load_excel(p, TPLS)
+
+    assert len(rows) == 1
+    assert rows[0]["amount"] == "0"
+    assert rows[0]["rendered"] == f"Toi thieu 0, han {st.derive_due('5')}"
+    assert rows[0]["error"] == ""
 
 
 def test_missing_required_columns(tmp_path):
@@ -58,14 +77,13 @@ def test_done_marks_and_auto_template(tmp_path):
     rows, _ = main.load_excel(p, TPLS)
     assert [r["status"] for r in rows[:3]] == ["Đã gửi", "Đã gửi", main.UNCONFIRMED]
     assert [r["selected"] for r in rows[:4]] == [False, False, False, True]
-    assert rows[0]["template"] == st.SHORT_TEMPLATE["name"] + " (tự động)"
-    assert rows[1]["template"] == "Nhắc trước hạn (tự động)"
-    assert rows[2]["template"] == "Đến hạn hôm nay (tự động)"
-    assert rows[3]["template"] == "Cảnh báo phí phạt"
+    assert rows[0]["template"] == st.DEFAULT_AUTO_TEMPLATE["name"] + " (tự động)"
+    assert rows[1]["template"] == st.DEFAULT_AUTO_TEMPLATE["name"] + " (tự động)"
+    assert rows[2]["template"] == st.DEFAULT_AUTO_TEMPLATE["name"] + " (tự động)"
+    assert rows[3]["template"] == "Excel"
     # file xuất giữa lúc đang gửi: "Đang gửi" = đã giao cho điện thoại -> không tự tích gửi lại
     assert rows[4]["status"] == main.UNCONFIRMED and rows[4]["selected"] is False
-    for r in rows:
-        assert st.sms_info(r["rendered"])[1] == 1
+    assert all(r["rendered"] for r in rows)
 
 
 def make_row(name="Nguyễn Thị Thanh Hương", message=None, **fields):
@@ -76,16 +94,18 @@ def make_row(name="Nguyễn Thị Thanh Hương", message=None, **fields):
             "status": "Chưa gửi", "detail": ""}
 
 
-def test_render_shortens_long_name_to_fit_one_sms():
+def test_render_blocks_messages_over_one_sms():
     longest = max(st.DEFAULT_TEMPLATES, key=lambda t: st.worst_case_info(t["text"])[0])
     name = "Nguyễn Thị Thanh Hương Lan Anh Phương Thảo Bảo Ngọc"   # tên rất dài
-    r = make_row(name=name, message=longest["text"])
+    r = make_row(name=name, message=longest["text"], han="20/11/2026", tongduno="10.000.000")
     full = st.remove_accents(st.fill(r["message"], lambda n: main.row_value(r, n)))
-    assert st.sms_info(full)[1] > 1
     text = main.render_message(r)
-    assert st.sms_info(text)[1] == 1
-    assert "Bao Ngoc" in text or "Ngoc" in text
-    assert text == st.remove_accents(text)
+    assert text == full
+    assert "Bao Ngoc" in text
+    assert st.sms_info(text)[1] > 1
+    main.update_row_check(r)
+    assert "Vượt giới hạn 1 SMS" in r["error"]
+    assert text == full
 
 
 def test_render_keeps_full_name_when_fits():
@@ -112,8 +132,14 @@ def test_sent_label():
 
 
 def test_preview_text_matches_sent_text():
-    """Khung xem trước (SmsTextDialog) dùng render_text: giống hệt nội dung gửi, kể cả rút gọn tên dài."""
+    """Khung xem trước dùng render_text giống hệt nội dung gửi."""
     longest = max(st.DEFAULT_TEMPLATES, key=lambda t: st.worst_case_info(t["text"])[0])
-    r = make_row(name="Nguyễn Thị Thanh Hương Lan Anh Phương Thảo Bảo Ngọc", message=longest["text"])
+    r = make_row(name="Nguyễn Thị Thanh Hương Lan Anh Phương Thảo Bảo Ngọc", message=longest["text"],
+                 han="20/11/2026", tongduno="10.000.000")
     preview = main.render_text(longest["text"], lambda n: main.row_value(r, n))
-    assert preview == main.render_message(r) and st.sms_info(preview)[1] == 1
+    assert preview == main.render_message(r) and st.sms_info(preview)[1] > 1
+
+
+def test_sms_guard_allows_unicode_and_multiple_segments():
+    assert main.validate_row("0912345678", "An", "HD1", "Xin chào bạn") == ""
+    assert main.validate_row("0912345678", "An", "HD1", "x" * 161) == ""

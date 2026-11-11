@@ -62,7 +62,10 @@ data class Customer(
     val error: String = "",
 ) {
     /** Giá trị biến {name}; null nếu file không có cột tương ứng. */
-    fun value(name: String): String? = fields[Tpl.fieldFor(name) ?: Tpl.norm(name)]
+    fun value(name: String): String? {
+        val k = Tpl.fieldFor(name) ?: Tpl.norm(name)
+        return fields[k] ?: if (k == "lh") Tpl.DEFAULT_CONTACT_PHONE else null
+    }
 }
 
 object AppState {
@@ -169,7 +172,8 @@ object AppState {
 
         val statusCol = headers.indexOfFirst { it in setOf("trạng thái", "trang thai", "trangthai") }.takeIf { it >= 0 }
         val extra = headers.indices.filter { headers[it].isNotEmpty() && it !in canon.values && headers[it] !in Tpl.IGNORED_COLUMNS }
-        val newChips = Tpl.PLACEHOLDER_LABELS.filterKeys { it in canon }.toList() + extra.map { originals[it] to originals[it] }
+        val newChips = Tpl.PLACEHOLDER_LABELS.filterKeys { it in canon || it == "lh" || (it == "han" && "songay" in canon) }.toList() +
+            extra.map { originals[it] to originals[it] }
 
         val tpls = templates.value
         val result = ArrayList<Customer>()
@@ -179,8 +183,13 @@ object AppState {
             val fields = HashMap<String, String>()
             for (i in extra) fields[headers[i]] = cell(i)
             for ((k, i) in canon) fields[k] = cell(i)
+            if (listOf("email", "hoten", "mahd").all { fields[it].isNullOrBlank() }) continue
             fields["email"] = fields["email"].orEmpty().lowercase()
             fields["sotien"]?.let { fields["sotien"] = Tpl.formatMoney(it) }
+            fields["tongduno"]?.let { fields["tongduno"] = Tpl.formatMoney(it) }
+            if ("sotien" in fields && fields["sotien"].isNullOrEmpty()) fields["sotien"] = "0"
+            if (fields["lh"].isNullOrBlank()) fields["lh"] = Tpl.DEFAULT_CONTACT_PHONE
+            if ("han" !in canon && "songay" in canon) fields["han"] = Tpl.deriveDue(fields["songay"]).orEmpty()
             // Excel bỏ mất số 0 đầu của SĐT
             for (h in listOf("sdt") + extra.map { headers[it] }.filter { "điện thoại" in it }) {
                 val v = fields[h] ?: continue
@@ -228,6 +237,9 @@ object AppState {
         if (t != null) {
             val missing = (Tpl.unresolved(t.subject, c::value) + Tpl.unresolved(t.text, c::value)).distinct()
             if (missing.isNotEmpty()) problems += "Không có cột: " + missing.joinToString(", ")
+            val empty = (Tpl.missingValues(t.subject, c::value) + Tpl.missingValues(t.text, c::value))
+                .distinct().filterNot { it in missing }
+            if (empty.isNotEmpty()) problems += "Thiếu dữ liệu: " + empty.joinToString(", ")
         }
         return c.copy(subject = subject, body = body, error = problems.joinToString("; "))
     }
@@ -252,8 +264,9 @@ object AppState {
     }
 
     fun exportRows(): Pair<List<String>, List<List<String>>> =
-        Tpl.EXPORT_HEADERS to rows.value.map { r ->
-            listOf(r.name, r.case, r.days, r.amount, r.phone, r.email, r.due, r.body, Status.label(r.status))
+        Tpl.EXPORT_HEADERS to rows.value.mapIndexed { i, r ->
+            listOf((i + 1).toString(), r.case, r.fields["makh"].orEmpty(), r.name, r.fields["tongduno"].orEmpty(), r.days,
+                r.amount, r.phone, r.email, Status.label(r.status))
         }
 
     // ---------------- Mẫu email ----------------
@@ -261,9 +274,9 @@ object AppState {
     private fun loadTemplates(): List<EmailTemplate> = try {
         val arr = JSONArray(templatesFile.readText())
         (0 until arr.length()).map { arr.getJSONObject(it) }
-            .map { EmailTemplate(it.getString("name"), it.optString("subject"), it.getString("text"), it.optBoolean("html")) }
+            .map { EmailTemplate(it.getString("name"), it.optString("subject"), it.getString("text"), it.optBoolean("html"), Tpl.groupOf(it.optString("group"))) }
             .filter { it.name !in Tpl.REMOVED_TEMPLATES }
-            .ifEmpty { Tpl.DEFAULT_TEMPLATES }
+            .let { custom -> Tpl.DEFAULT_TEMPLATES + custom.filter { c -> Tpl.DEFAULT_TEMPLATES.none { Tpl.norm(it.name) == Tpl.norm(c.name) } } }
     } catch (e: Exception) {
         Tpl.DEFAULT_TEMPLATES
     }
@@ -272,6 +285,7 @@ object AppState {
     fun putTemplate(index: Int?, t: EmailTemplate): Boolean {
         val list = templates.value.toMutableList()
         val i = index?.takeIf { it in list.indices }
+        if (i != null && list[i].builtin) return false
         if (list.withIndex().any { (j, x) -> j != i && Tpl.norm(x.name) == Tpl.norm(t.name) }) return false
         if (i == null) list.add(t) else list[i] = t
         saveTemplates(list)
@@ -281,7 +295,9 @@ object AppState {
     fun saveTemplates(list: List<EmailTemplate>) {
         templates.value = list
         val arr = JSONArray()
-        list.forEach { arr.put(JSONObject().put("name", it.name).put("subject", it.subject).put("text", it.text).put("html", it.html)) }
+        list.filterNot { it.builtin }.forEach {
+            arr.put(JSONObject().put("name", it.name).put("subject", it.subject).put("text", it.text).put("html", it.html).put("group", it.group))
+        }
         val tmp = File(templatesFile.path + ".tmp")
         tmp.writeText(arr.toString(2))
         tmp.renameTo(templatesFile)

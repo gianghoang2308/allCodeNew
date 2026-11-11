@@ -401,9 +401,8 @@ class AccountTab(ctk.CTkFrame):
         if self.store.save():
             self._status(f"Đã lưu nội dung {len(rows)} dòng", COLOR_OK)
         else:
-            messagebox.showwarning("Chưa lưu vào file",
-                                   "Không ghi được file Excel (đang mở trong Excel?).\n"
-                                   "Nội dung mới vẫn được dùng khi gửi; đóng Excel rồi bấm Xuất Excel để lưu.")
+            self._status("Chưa ghi được file Excel (đang mở trong Excel?). Nội dung mới vẫn dùng khi gửi; "
+                         "đóng Excel rồi bấm Xuất Excel để lưu.", "orange")
 
     def on_click_check(self, event):
         if self.tree.identify("region", event.x, event.y) != "cell":
@@ -501,7 +500,7 @@ class AccountTab(ctk.CTkFrame):
             with ZaloClient(accounts.profile_dir(self.account), headless=headless) as client:
                 if check_only:
                     if not client.open_zalo():
-                        self.after(0, self._mark_logged_out)
+                        self.after(0, self._mark_session_unverified)
                         return
                 else:
                     client.open_and_login(lambda: self.after(0, self._need_login),
@@ -548,6 +547,17 @@ class AccountTab(ctk.CTkFrame):
         accounts.save(self.app.accounts)
         self._status("Chưa đăng nhập", "gray")
 
+    def _mark_session_unverified(self):
+        """Không xóa profile khi kiểm tra ngầm không vào được Zalo.
+
+        Headless browser hoặc mạng có thể tạm thời không tải được Zalo Web. Profile Chromium vẫn
+        chứa phiên đăng nhập; open_and_login() sẽ chỉ yêu cầu QR nếu phiên thực sự đã hết hạn.
+        """
+        if self.account.get("zalo_name"):
+            self._status("Phiên đã lưu — sẽ tự kết nối khi gửi", COLOR_WARN)
+        else:
+            self._status("Chưa kiểm tra được phiên đã lưu", COLOR_WARN)
+
     def logout(self):
         """Xóa phiên đăng nhập đã lưu của tài khoản này (giữ lại tab), lần sau phải quét QR lại."""
         if self.is_running:   # trình duyệt đang mở thì profile bị khóa, không xóa được
@@ -584,15 +594,15 @@ class AccountTab(ctk.CTkFrame):
         max_per_hour = self._read_max_per_hour()
         if max_per_hour is None:
             return
-        bad ={idx + 1: self.store.unresolved(idx) for idx in selected}
+        bad = {idx + 1: self.store.unresolved(idx) for idx in selected}
         bad = {row: names for row, names in bad.items() if names}
         if bad:
             lines = "\n".join(f"  Dòng {row}: {' '.join(names)}" for row, names in list(bad.items())[:8])
             more = f"\n  ... và {len(bad) - 8} dòng khác" if len(bad) > 8 else ""
-            if not messagebox.askyesno("Biến chưa nối dữ liệu",
-                                       f"Nội dung có biến mà file Excel không có cột tương ứng:\n{lines}{more}\n\n"
-                                       "Khách sẽ nhận nguyên chữ {…}. Vẫn gửi?"):
-                return
+            messagebox.showerror("Thiếu dữ liệu bắt buộc",
+                                 f"Không thể gửi khi thiếu cột hoặc giá trị cho các biến:\n{lines}{more}\n\n"
+                                 "Hãy bổ sung dữ liệu Excel rồi thử lại.")
+            return
 
         self.sender = BatchSender(
             self.store,
@@ -731,7 +741,10 @@ class AccountCard(ctk.CTkFrame):
         if tab.is_running and tab.state_text:
             state, color = tab.state_text, tab.state_color
         elif zalo:
-            state, color = "● Đã đăng nhập", COLOR_OK
+            if tab.state_text == "Phiên đã lưu — sẽ tự kết nối khi gửi":
+                state, color = f"● {tab.state_text}", tab.state_color
+            else:
+                state, color = "● Đã đăng nhập", COLOR_OK
         else:
             state, color = "○ Chưa đăng nhập", "gray"
         self.lbl_state.configure(text=state, text_color=color)
@@ -757,20 +770,42 @@ class TemplatePanel(ctk.CTkFrame):
         self.lbl_customer = ctk.CTkLabel(self, text="", wraplength=260, justify="left", anchor="w",
                                          font=ctk.CTkFont(size=12))
         self.lbl_customer.pack(fill="x", padx=10, pady=(0, 5))
+        self.group = "notice"
+        self.group_buttons = {}
+        group_row = ctk.CTkFrame(self, fg_color="transparent")
+        group_row.pack(fill="x", padx=5, pady=(0, 5))
+        for key, title in templates.GROUPS.items():
+            button = ctk.CTkButton(group_row, text=title, height=28, font=ctk.CTkFont(size=11),
+                                   command=lambda k=key: self.set_group(k))
+            button.grid(row=0, column=len(self.group_buttons), sticky="ew", padx=2)
+            self.group_buttons[key] = button
+        for column in range(len(self.group_buttons)):
+            group_row.grid_columnconfigure(column, weight=1, uniform="template-group")
         self.bodies: list[tuple[ctk.CTkLabel, dict]] = []
         self.list = ctk.CTkScrollableFrame(self, fg_color="transparent")
         self.list.pack(fill="both", expand=True, padx=5)
         ctk.CTkButton(self, text="+ Nhập mẫu mới", command=self.add).pack(fill="x", padx=10, pady=(8, 4))
         ctk.CTkButton(self, text="🎲 Random mẫu cho người nhận", fg_color="#d35400", hover_color="#e67e22",
-                      command=lambda: self.app.current_tab().random_templates(self.templates)
+                      command=lambda: self.app.current_tab().random_templates(
+                          [t for t in self.templates if t.get("group", "notice") == self.group])
                       ).pack(fill="x", padx=10, pady=(4, 10))
+        self.render()
+
+    def set_group(self, key: str):
+        self.group = key
         self.render()
 
     def render(self):
         for w in self.list.winfo_children():
             w.destroy()
         self.bodies = []
+        for key, button in self.group_buttons.items():
+            active = key == self.group
+            button.configure(fg_color="#1f6aa5" if active else ("#34495e" if key == "notice" else
+                                                                "#b7791f" if key == "request" else "#c0392b"))
         for i, t in enumerate(self.templates):
+            if t.get("group", "notice") != self.group:
+                continue
             card = ctk.CTkFrame(self.list, corner_radius=8, border_width=1, border_color=BORDER_IDLE)
             card.pack(fill="x", pady=4)
             ctk.CTkLabel(card, text=t["name"], font=ctk.CTkFont(weight="bold"), anchor="w").pack(fill="x", padx=8, pady=(6, 0))
@@ -779,8 +814,10 @@ class TemplatePanel(ctk.CTkFrame):
             self.bodies.append((body, t))
             row = ctk.CTkFrame(card, fg_color="transparent")
             row.pack(fill="x", padx=6, pady=6)
-            for text, color, cmd in (("Sao chép", "#1f6aa5", self.copy), ("Áp dụng", "#27ae60", self.apply),
-                                     ("Sửa", "#34495e", self.edit), ("Xóa", "#7f8c8d", self.remove)):
+            actions = [("Sao chép", "#1f6aa5", self.copy), ("Áp dụng", "#27ae60", self.apply)]
+            if not t.get("builtin_id"):
+                actions.extend((("Sửa", "#34495e", self.edit), ("Xóa", "#7f8c8d", self.remove)))
+            for text, color, cmd in actions:
                 ctk.CTkButton(row, text=text, width=52, height=26, fg_color=color, font=ctk.CTkFont(size=12),
                               command=lambda c=cmd, n=i: c(n)).pack(side="left", padx=2, expand=True, fill="x")
         self.update_customer()
@@ -800,13 +837,18 @@ class TemplatePanel(ctk.CTkFrame):
             f = tab.store.field
             self.lbl_customer.configure(
                 text=f"Khách đang chọn (dòng {idx + 1}): {f(idx, 'hoten') or '-'}\n"
-                     f"HĐ {f(idx, 'mahd') or '-'} · {f(idx, 'sotien') or '-'}đ · hạn {f(idx, 'han') or '-'}",
+                     f"HĐ {f(idx, 'mahd') or '-'} · tối thiểu {f(idx, 'sotien') or '-'}đ · "
+                     f"dư nợ {f(idx, 'tongduno') or '-'}đ · hạn {f(idx, 'han') or '-'}",
                 text_color=COLOR_OK)
         else:
             self.lbl_customer.configure(text="Chưa chọn khách - bấm vào 1 dòng trong bảng để điền thông tin vào mẫu",
                                         text_color=COLOR_WARN)
         for label, t in self.bodies:
             text = self._filled(t["text"])
+            if row:
+                missing = tab.store.unresolved(idx, t["text"])
+                if missing:
+                    text += "\n\nThiếu dữ liệu: " + ", ".join(dict.fromkeys(missing))
             label.configure(text=text if len(text) <= 220 else text[:220] + "…",
                             text_color=TEXT_MAIN if row else TEXT_DIM)
 
@@ -828,7 +870,8 @@ class TemplatePanel(ctk.CTkFrame):
     def add(self):
         TextDialog(self, "Nhập mẫu mới", "", "", name=f"Mẫu {len(self.templates) + 1}",
                    **self.app.template_context(),
-                   on_save=lambda name, text: (self.templates.append({"name": name, "text": text}), self._save()))
+                   on_save=lambda name, text: (self.templates.append(
+                       {"name": name, "text": text, "group": self.group}), self._save()))
 
     def edit(self, i: int):
         t = self.templates[i]
@@ -930,7 +973,8 @@ class ZaloSenderApp(ctk.CTk):
         # vẫn thấy núm trượt. Thanh tiêu đề Windows do theme_fx tự tô, không để ctk ẩn/hiện cửa sổ.
         self.theme = theme_fx.ThemeTransition(self, self.theme_switch, cfg.UI_SETTINGS_FILE,
                                               below=self.theme_switch.master, restyle=lambda m: self._setup_style())
-        # Tài khoản đã có phiên lưu -> kiểm tra ngầm để hiện tên/ảnh Zalo ở cột trái
+        # Tài khoản đã có phiên lưu -> tự kết nối ngầm để hiện tên/ảnh Zalo ở cột trái.
+        # Nếu Zalo Web hoặc mạng chưa sẵn sàng, vẫn giữ profile để lần gửi sau tự dùng lại phiên đó.
         self.after(500, self.check_all)
         self.after(cfg.LICENSE_RECHECK_MS, self._recheck_license)
         if len(self.accounts) > self.max_accounts:

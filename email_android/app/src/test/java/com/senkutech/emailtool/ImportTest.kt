@@ -37,7 +37,7 @@ class ImportTest {
             listOf("Họ và tên", "Mã hợp đồng", "Số ngày quá hạn", "Số tiền thanh toán", "T24_EMAIL", "Nội dung", "Trạng thái", "Địa chỉ"),
             listOf("A", "HD1", "5", "2000000", "A@X.VN", "", "Đã gửi", "Hà Nội"),
             listOf("B", "HD2", "45", "1000", "b@x.vn", "", "", "HCM"),
-            listOf("C", "HD3", "", "1000", "c@x.vn", "Đến hạn thanh toán", "", ""),
+            listOf("C", "HD3", "", "1000", "c@x.vn", "Đề nghị thanh toán", "", ""),
             listOf("D", "HD4", "", "1000", "d@x.vn", "Xin chào {hoten}, {Địa chỉ}", "", "Huế"),
             listOf("E", "HD5", "3", "1000", "khong-phai-email", "", "", ""),
             listOf("F", "HD6", "3", "1000", "f@x.vn", "", "Chưa xác nhận", ""),
@@ -48,18 +48,32 @@ class ImportTest {
         assertEquals(listOf(false, true, true, true, true, false), rows.map { it.selected })
         assertEquals(listOf("Đã gửi", "Chưa gửi", "Chưa gửi", "Chưa gửi", "Chưa gửi", "Chưa xác nhận"), rows.map { Status.label(it.status) })
         assertEquals("Chưa xác nhận", AppState.exportRows().second[5].last())
-        assertEquals("VPB - Quá hạn 1-10 ngày (tự động)", rows[0].template)
-        assertEquals("VPB - Quá hạn ảnh hưởng tín dụng (tự động)", rows[1].template)
-        assertEquals("Đến hạn thanh toán", rows[2].template)
+        assertEquals("Thông báo khoản vay (tự động)", rows[0].template)
+        assertEquals("Cảnh báo khoản vay (tự động)", rows[1].template)
+        assertEquals("Đề nghị thanh toán", rows[2].template)
         assertEquals(Tpl.CUSTOM_NAME, rows[3].template)
         assertEquals("Xin chào D, Huế", rows[3].body)
         assertEquals("Thông báo thanh toán hợp đồng HD4", rows[3].subject)
         assertTrue(rows[0].body.contains("2.000.000"))
-        assertEquals("", rows[1].error)
+        assertEquals("Không có cột: {dn}", rows[1].error)
         assertTrue(rows[4].error.contains("Email không hợp lệ"))
         assertTrue(AppState.chips.value.any { it.first == "Địa chỉ" })
         assertTrue(AppState.chips.value.none { it.first.contains("Trạng", ignoreCase = true) })
         assertEquals("Đã gửi", AppState.exportRows().second[0].last())
+    }
+
+    @Test
+    fun customerColumns() {
+        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        AppState.importTable("t.xlsx", listOf(
+            listOf("STT", "Số hợp đồng", "Mã khách hàng", "Tên khách hàng", "Tổng tiền quá hạn", "Số ngày quá hạn",
+                "Số tiền thanh toán tối thiểu", "Số điện thoại", "Email"),
+            listOf("1", "HD9", "KH9", "Lê A", "5000000", "5", "300000", "0901234567", "a@x.vn"),
+        ))
+        val c = AppState.rows.value[0]
+        assertEquals("", c.error)
+        assertTrue(c.body.contains("0964.598.194") && c.body.contains("5.000.000") && c.body.contains("300000".let { "300.000" }))
+        assertTrue(c.body.contains("Lê A") && c.body.contains("HD9"))
     }
 
     @Test
@@ -70,12 +84,29 @@ class ImportTest {
     }
 
     @Test
+    fun importSkipsRowsWithoutCustomerDataAndDefaultsMinimumAmount() {
+        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        AppState.importTable("t.xlsx", listOf(
+            listOf("Email", "Họ và tên", "Mã hợp đồng", "Số ngày quá hạn", "Số tiền thanh toán tối thiểu", "Nội dung", "Ghi chú"),
+            listOf("", "", "", "", "", "", "Dòng ghi chú thừa"),
+            listOf("a@x.vn", "An", "HD1", "5", "", "Tối thiểu {min}, hạn {han}", ""),
+        ))
+
+        assertEquals(1, AppState.rows.value.size)
+        val row = AppState.rows.value.single()
+        assertEquals("0", row.amount)
+        assertEquals("Tối thiểu 0, hạn ${Tpl.deriveDue("5")}", row.body)
+        assertEquals("", row.error)
+    }
+
+    @Test
     fun templates() {
-        assertEquals(23, Tpl.DEFAULT_TEMPLATES.size)
+        assertEquals(15, Tpl.DEFAULT_TEMPLATES.size)
+        assertEquals(setOf("notice", "request", "warning"), Tpl.DEFAULT_TEMPLATES.map { it.group }.toSet())
         assertTrue(Tpl.DEFAULT_TEMPLATES.none { it.name in Tpl.REMOVED_TEMPLATES })
         assertEquals("2.000.000", Tpl.formatMoney("2000000.0"))
         assertEquals("500.000", Tpl.formatMoney("500.000"))
-        assertEquals("Quá hạn kéo dài", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES.filter { !it.name.startsWith("VPB") }, 60)?.name)
+        assertEquals("Cảnh báo khoản vay", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES, 60)?.name)
         assertEquals(10, Tpl.daysOverdue("", "01/11/2026", LocalDate.of(2026, 11, 11)))
         assertEquals(-2, Tpl.daysOverdue("-2", "", LocalDate.of(2026, 11, 11)))
         val t = EmailTemplate("x", "Tiêu đề {hoten}", "Dòng 1\nDòng 2\n\n<b>{hoten}</b>")

@@ -5,22 +5,27 @@ import pytest
 import sms_templates as st
 
 
-def test_default_templates_fit_one_sms_and_have_group():
+def test_default_templates_have_groups_and_required_fields():
     names = [t["name"] for t in st.DEFAULT_TEMPLATES]
-    assert len(names) == len(set(names)) == 10
+    assert len(names) == len(set(names)) == 15
+    assert {g: sum(t["group"] == g for t in st.DEFAULT_TEMPLATES) for g in st.GROUPS} == {
+        "notice": 5, "request": 5, "warning": 5,
+    }
     for t in st.DEFAULT_TEMPLATES:
         assert t["group"] in st.GROUPS, t["name"]
-        assert st.remove_accents(t["text"]) == t["text"], f"mẫu có dấu: {t['name']}"
-        chars, parts = st.worst_case_info(t["text"])
-        assert parts == 1 and chars <= 160, (t["name"], chars)
-    groups = [t["group"] for t in st.DEFAULT_TEMPLATES]
-    assert groups.count("normal") == 5 and groups.count("strict") == 5
+        assert all("{" + p + "}" in t["text"] for p in ("ten", "hd", "dpd", "han", "min", "dn", "lh"))
 
 
 def test_short_template_is_short():
-    worst = st.worst_case_info(st.SHORT_TEMPLATE["text"])[0]
-    assert worst == min(st.worst_case_info(t["text"])[0] for t in st.DEFAULT_TEMPLATES)
-    assert st.SHORT_TEMPLATE in st.DEFAULT_TEMPLATES
+    assert st.DEFAULT_AUTO_TEMPLATE in st.DEFAULT_TEMPLATES
+
+
+def test_sms_templates_fit_one_gsm_segment_and_map_seven_fields():
+    assert all(st.worst_case_info(t["text"])[1] == 1 for t in st.DEFAULT_TEMPLATES)
+    assert {name: st.field_for(name) for name in ("ten", "hd", "dpd", "han", "min", "dn", "sdt")} == {
+        "ten": "hoten", "hd": "mahd", "dpd": "songay", "han": "han",
+        "min": "sotien", "dn": "tongduno", "sdt": "sdt",
+    }
 
 
 @pytest.mark.parametrize("text,expected", [
@@ -41,24 +46,18 @@ def test_worst_case_counts_unknown_columns():
     assert st.worst_case_info("{Địa chỉ}")[0] == len(st.WORST_OTHER)
     assert st.worst_case_info("{hoten}")[0] == 30
     assert st.worst_case_info("{Họ và tên}")[0] == 30   # alias cột Excel
-    assert st.worst_case_info("Chào bạn")[0] == len("Chao ban")   # tính theo bản đã bỏ dấu
-
-
-def test_short_names():
-    assert st.short_names("Nguyen Thi Thanh Huong") == ["Thanh Huong", "Huong"]
-    assert st.short_names("Thanh Huong") == ["Huong"]
-    assert st.short_names("Huong") == []
-    assert st.short_names("") == []
+    assert st.worst_case_info("Chào bạn")[0] == len("Chào bạn")
 
 
 def test_auto_template():
     tpls = [dict(t) for t in st.DEFAULT_TEMPLATES]
-    assert st.auto_template(tpls, 5)["name"] == st.SHORT_TEMPLATE["name"]
-    assert st.auto_template(tpls, -3)["name"] == "Nhắc trước hạn"
-    assert st.auto_template(tpls, 0)["name"] == "Đến hạn hôm nay"
+    assert st.auto_template(tpls, 5)["name"] == st.DEFAULT_AUTO_TEMPLATE["name"]
+    assert st.auto_template(tpls, -3)["group"] == "notice"
+    assert st.auto_template(tpls, 15)["group"] == "request"
+    assert st.auto_template(tpls, 45)["group"] == "warning"
     assert st.auto_template(tpls, None) is None
-    no_short = [t for t in tpls if t["name"] != st.SHORT_TEMPLATE["name"]]
-    assert st.auto_template(no_short, 5)["name"] == "Quá hạn nhẹ nhàng"
+    no_default = [t for t in tpls if t["name"] != st.DEFAULT_AUTO_TEMPLATE["name"]]
+    assert st.auto_template(no_default, 5)["group"] == "notice"
     assert st.auto_template([], 5) is None
 
 
@@ -91,16 +90,16 @@ def test_fill_and_unresolved():
     assert st.unresolved("Chao {hoten} {x}", resolve) == ["{x}"]
 
 
-def test_load_old_file_adds_defaults_once(tmp_path, monkeypatch):
+def test_load_old_file_keeps_custom_and_source_defaults(tmp_path, monkeypatch):
     f = tmp_path / "sms_templates.json"
     monkeypatch.setattr(st, "TEMPLATES_FILE", f)
     monkeypatch.setattr(st, "APP_DIR", tmp_path)
     f.write_text(json.dumps([{"name": "Cu", "text": "abc"}]), encoding="utf-8")
     items = st.load()
-    assert items[0] == {"name": "Cu", "text": "abc", "group": "normal"}
     assert len(items) == 1 + len(st.DEFAULT_TEMPLATES)
+    assert items[-1] == {"name": "Cu", "text": "abc", "group": "notice"}
     st.save(items)
-    assert len(st.load()) == len(items)   # lần sau có "group" -> không thêm lại
+    assert len(st.load()) == len(items)
 
 
 def test_load_bad_group_and_missing_file(tmp_path, monkeypatch):
@@ -108,6 +107,7 @@ def test_load_bad_group_and_missing_file(tmp_path, monkeypatch):
     monkeypatch.setattr(st, "TEMPLATES_FILE", f)
     assert len(st.load()) == len(st.DEFAULT_TEMPLATES)
     f.write_text(json.dumps([{"name": "A", "text": "x", "group": "weird"}, "junk"]), encoding="utf-8")
-    assert st.load() == [{"name": "A", "text": "x", "group": "normal"}]
+    assert len(st.load()) == len(st.DEFAULT_TEMPLATES) + 1
+    assert st.load()[-1] == {"name": "A", "text": "x", "group": "notice"}
     f.write_text("not json", encoding="utf-8")
     assert len(st.load()) == len(st.DEFAULT_TEMPLATES)

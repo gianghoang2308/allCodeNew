@@ -82,30 +82,17 @@ def log_sms(row, status, details=""):
 def row_value(row, name):
     """Giá trị biến {name} của 1 dòng; None nếu file Excel không có cột tương ứng."""
     field = st.field_for(name)
-    return row["fields"].get(field if field else st.norm(name))
+    value = row["fields"].get(field if field else st.norm(name))
+    return st.DEFAULT_CONTACT_PHONE if value is None and field == "lh" else value
 
 
-SEND_OPTIONS = {"no_accent": True}   # luôn bỏ dấu toàn bộ tin khi gửi (160 ký tự/tin thay vì 70) - tiết kiệm cước
+SEND_OPTIONS = {"no_accent": True}
 
 
 def render_text(template: str, value):
-    """Thay {hoten}, {mahd}... bằng value(tên); tên khách quá dài làm tin vượt 1 tin -> rút gọn tên (giữ tên gọi).
-    Dùng chung cho lúc gửi và khung xem trước, để số tin hiển thị đúng bằng số tin gửi đi (như Tpl.renderMessage)."""
-    def build(name_override=None):
-        def resolve(name):
-            if name_override is not None and st.field_for(name) == "hoten":
-                return name_override
-            return value(name)
-        text = st.fill(template, resolve)
-        return st.remove_accents(text) if SEND_OPTIONS["no_accent"] else text
-
-    text = build()
-    if st.sms_info(text)[1] > 1:
-        for short in st.short_names(value("hoten") or ""):
-            candidate = build(short)
-            if st.sms_info(candidate)[1] == 1:
-                return candidate
-    return text
+    """Điền dữ liệu và gửi GSM-7 không dấu để giới hạn mỗi người nhận một SMS."""
+    text = st.fill(template, value)
+    return st.remove_accents(text) if SEND_OPTIONS["no_accent"] else text
 
 
 def render_message(row):
@@ -145,7 +132,8 @@ def load_excel(path, templates=()):
     canon = {k: v for k, v in canon.items() if v is not None}
     skip = set(canon.values()) | ({mcol} if mcol is not None else set())
     skip |= {i for i, h in enumerate(headers) if h in st.IGNORED_COLUMNS}
-    chips = [(k, st.PLACEHOLDER_LABELS[k]) for k in st.PLACEHOLDER_LABELS if k in canon]
+    chips = [(k, st.PLACEHOLDER_LABELS[k]) for k in st.PLACEHOLDER_LABELS
+             if k in canon or k == "lh" or (k == "han" and "songay" in canon)]
     chips += [(originals[i], originals[i]) for i, h in enumerate(headers) if h and i not in skip]
 
     result = []
@@ -158,8 +146,17 @@ def load_excel(path, templates=()):
         fields = {h: cell(i) for i, h in enumerate(headers) if h and i not in skip}
         for key, i in canon.items():
             fields[key] = cell(i)
-        if "sotien" in fields:
-            fields["sotien"] = st.format_money(fields["sotien"])
+        if not any(fields.get(field, "").strip() for field in ("hoten", "mahd", "sdt")):
+            continue
+        if not fields.get("lh"):
+            fields["lh"] = st.DEFAULT_CONTACT_PHONE
+        if "han" not in canon and "songay" in canon:
+            fields["han"] = st.derive_due(fields["songay"])
+        for money_field in ("sotien", "tongduno"):
+            if money_field in fields:
+                fields[money_field] = st.format_money(fields[money_field])
+        if "sotien" in fields and not fields["sotien"]:
+            fields["sotien"] = "0"
         phone = fields["sdt"]
         if len(re.sub(r"\D", "", phone)) == 9 and phone.isdigit():   # Excel bỏ mất số 0 đầu
             phone = fields["sdt"] = "0" + phone
@@ -201,6 +198,12 @@ def update_row_check(row):
     missing = st.unresolved(row["message"], lambda name: row_value(row, name))
     if missing:
         row["error"] = "; ".join(filter(None, [row["error"], "Không có cột: " + ", ".join(missing)]))
+    empty = [p for p in st.missing_values(row["message"], lambda name: row_value(row, name)) if p not in missing]
+    if empty:
+        row["error"] = "; ".join(filter(None, [row["error"], "Thiếu dữ liệu: " + ", ".join(empty)]))
+    chars, parts, _ = st.sms_info(row["rendered"])
+    if parts > 1:
+        row["error"] = "; ".join(filter(None, [row["error"], f"Vượt giới hạn 1 SMS ({chars} ký tự)"]))
 
 
 def validate_row(phone, name, case, message, due="", amount=""):
@@ -471,7 +474,8 @@ class PlaceholderHighlighter(QSyntaxHighlighter):
 
     def highlightBlock(self, text):
         for m in st.PLACEHOLDER_RE.finditer(text):
-            fmt = self.ok if self.resolve(m.group(1)) is not None else self.bad
+            value = self.resolve(m.group(1))
+            fmt = self.ok if value is not None and str(value).strip() else self.bad
             self.setFormat(m.start(), m.end() - m.start(), fmt)
 
 
@@ -529,8 +533,8 @@ class SmsTextDialog(QDialog):
         self.counter = QLabel()
         tools.addWidget(self.counter, 1)
         if not readonly:
-            strip = QPushButton("Bỏ dấu (tiết kiệm tin)")
-            strip.setToolTip("Tin có dấu chỉ được 70 ký tự/tin, không dấu được 160 ký tự/tin")
+            strip = QPushButton("Bỏ dấu")
+            strip.setToolTip("Bỏ dấu tiếng Việt trong nội dung.")
             strip.clicked.connect(lambda: self.txt.setPlainText(st.remove_accents(self.txt.toPlainText())))
             tools.addWidget(strip)
         lay.addLayout(tools)
@@ -568,14 +572,19 @@ class SmsTextDialog(QDialog):
 
     def _update_preview(self):
         raw = self.txt.toPlainText().strip()
-        filled = render_text(raw, self.resolve)   # giống hệt lúc gửi (kể cả rút gọn tên dài)
+        filled = render_text(raw, self.resolve)
         self.preview.setPlainText(filled)
-        worst_chars, worst_parts = st.worst_case_info(raw)
-        ok = worst_parts <= 1
-        self.counter.setText("Tin gửi đi: " + st.sms_info_text(filled)
-                             + f"  ·  Tên/số tiền dài nhất: {worst_chars}/160 ký tự"
-                             + ("" if ok else f" = {worst_parts} TIN, nên rút gọn"))
-        self.counter.setStyleSheet("" if ok else f"color: {COLOR_WARN};")
+        missing = st.missing_values(raw, self.resolve)
+        chars, parts, unicode = st.sms_info(filled)
+        ok = not missing and parts == 1
+        state = "Hợp lệ" if ok else "Chưa hợp lệ"
+        detail = f"{chars} ký tự · {parts} SMS · {'Unicode' if unicode else 'GSM-7'}"
+        if parts > 1:
+            detail += " · vượt giới hạn 1 SMS"
+        if missing:
+            detail += " · thiếu " + ", ".join(dict.fromkeys(missing))
+        self.counter.setText(f"{state}: {detail}")
+        self.counter.setStyleSheet("" if ok and parts == 1 else f"color: {COLOR_WARN};")
 
     def _save(self):
         text = self.txt.toPlainText().strip()
@@ -584,10 +593,12 @@ class SmsTextDialog(QDialog):
             QMessageBox.warning(self, "Cảnh báo", "Chưa nhập đủ nội dung")
             return
         worst_chars, worst_parts = st.worst_case_info(text)
-        if worst_parts > 1 and QMessageBox.question(
-                self, "Tin có thể thành nhiều tin",
-                f"Với khách tên dài / số tiền lớn, tin này dài tới {worst_chars} ký tự = {worst_parts} tin "
-                "(tính cước gấp {0} lần).\nVẫn lưu?".format(worst_parts)) != QMessageBox.Yes:
+        if worst_parts > 1:
+            QMessageBox.warning(
+                self, "Vượt giới hạn 1 SMS",
+                f"Với khách tên dài / số tiền lớn, tin này dài tới {worst_chars} ký tự = {worst_parts} SMS.\n"
+                "Hãy rút gọn nội dung trước khi lưu.",
+            )
             return
         if self.on_save(name, text) is False:
             return
@@ -617,8 +628,7 @@ class TemplatePanel(QFrame):
         self.customer.setWordWrap(True)
         lay.addWidget(self.customer)
 
-        # 2 tab: Bình thường / Gay gắt
-        self.group = "normal"
+        self.group = "notice"
         tabs = QHBoxLayout()
         self.group_btns = {}
         for key, label in st.GROUPS.items():
@@ -652,7 +662,7 @@ class TemplatePanel(QFrame):
         for key, b in self.group_btns.items():
             active = key == self.group
             b.setChecked(active)
-            color = "#c0392b" if key == "strict" else "#1f6aa5"
+            color = {"notice": "#1f6aa5", "request": "#b7791f", "warning": "#c0392b"}[key]
             b.setStyleSheet(f"background:{color}; color:white; font-weight:bold;" if active else "")
         holder = QWidget()
         v = QVBoxLayout(holder)
@@ -674,7 +684,10 @@ class TemplatePanel(QFrame):
             c.addWidget(body)
             self.bodies.append((body, t))
             row = QHBoxLayout()
-            for text, cmd in (("Sao chép", self.copy), ("Áp dụng", self.apply), ("Sửa", self.edit), ("Xóa", self.remove)):
+            actions = [("Sao chép", self.copy), ("Áp dụng", self.apply)]
+            if not t.get("builtin_id"):
+                actions.extend((("Sửa", self.edit), ("Xóa", self.remove)))
+            for text, cmd in actions:
                 b = QPushButton(text)
                 b.setMinimumWidth(10)
                 b.setStyleSheet("padding: 3px 4px;")
@@ -694,7 +707,8 @@ class TemplatePanel(QFrame):
         r = self.win.current_customer()
         if r:
             self.customer.setText(f"Khách đang chọn (dòng {r['excel_row']}): {r['name'] or '-'}\n"
-                                  f"HĐ {r['case'] or '-'} · {r['amount'] or '-'}đ · hạn {r['due'] or '-'}")
+                                  f"HĐ {r['case'] or '-'} · tối thiểu {r['amount'] or '-'}đ · "
+                                  f"dư nợ {row_value(r, 'dn') or '-'}đ · hạn {r['due'] or '-'}")
             self.customer.setStyleSheet(f"color: {COLOR_OK};")
         else:
             self.customer.setText("Chưa chọn khách - bấm vào 1 dòng trong bảng để điền thông tin vào mẫu")
@@ -704,7 +718,16 @@ class TemplatePanel(QFrame):
             text = st.fill(t["text"], resolve)
             if SEND_OPTIONS["no_accent"]:
                 text = st.remove_accents(text)
-            label.setText((text if len(text) <= 220 else text[:220] + "…") + f"\n[{st.sms_info_text(text)}]")
+            chars, parts, unicode = st.sms_info(text)
+            encoding = "Unicode" if unicode else "GSM-7"
+            missing = st.missing_values(t["text"], resolve)
+            validity = f"{chars} ký tự · {parts} SMS · {encoding}"
+            if parts > 1:
+                validity += " · cảnh báo nhiều SMS"
+            if missing:
+                validity += " · thiếu " + ", ".join(dict.fromkeys(missing))
+            label.setText((text if len(text) <= 220 else text[:220] + "…")
+                          + f"\n[{validity}]")
 
     def _save(self):
         try:
@@ -848,6 +871,10 @@ class MainWindow(QMainWindow):
         self.table.verticalHeader().setDefaultSectionSize(54)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.table.setStyleSheet(
+            "QTableWidget { background-color: #000000; color: #ffffff; }"
+            "QTableWidget::item { background-color: #000000; color: #ffffff; }"
+        )
         self.table.itemSelectionChanged.connect(lambda: self.template_panel.update_customer())
         self.table.cellDoubleClicked.connect(self.on_double_click)
         body = QHBoxLayout()
@@ -865,13 +892,10 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.select_all)
         controls.addWidget(self.select_none)
         controls.addStretch()
-        self.no_accent = QCheckBox("Gửi không dấu (160 ký tự/tin)")
-        self.no_accent.setToolTip("Tin có dấu chỉ được 70 ký tự/tin. Tích để tự bỏ dấu toàn bộ tin khi gửi, "
-                                  "kể cả tên khách lấy từ Excel.")
-        self.no_accent.setChecked(True)   # bắt buộc gửi không dấu (rẻ nhất), không cho tắt
+        self.no_accent = QCheckBox("Gửi không dấu (GSM-7, tối đa 1 SMS)")
+        self.no_accent.setToolTip("Bắt buộc gửi không dấu để mỗi mẫu mặc định luôn nằm trong một SMS.")
+        self.no_accent.setChecked(True)
         self.no_accent.setEnabled(False)
-        self.no_accent.setToolTip("Luôn gửi không dấu để tiết kiệm cước (tin có dấu chỉ 70 ký tự/tin).")
-        self.no_accent.toggled.connect(self.on_no_accent)
         controls.addWidget(self.no_accent)
 
         controls.addWidget(QLabel("Khoảng cách (giây):"))
@@ -898,6 +922,7 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("Sẵn sàng.")
         layout.addWidget(self.status_label)
 
+        self.update_send_button_state()
         self.refresh_phone_status()
 
     def _apply_theme(self, mode):
@@ -1023,33 +1048,30 @@ class MainWindow(QMainWindow):
             cb.setChecked(r["selected"])
             cb.stateChanged.connect(lambda state, i=idx: self.set_selected(i, state == Qt.Checked.value))
             holder = QWidget()
+            holder.setStyleSheet("background-color: #000000;")
             h = QHBoxLayout(holder)
             h.setContentsMargins(5, 0, 0, 0)
             h.addWidget(cb)
             h.addStretch()
             self.table.setCellWidget(display_row, 0, holder)
 
-            chars, parts, _ = st.sms_info(r["rendered"])
-            check = r["error"] or (f"OK · {chars} ký tự · {parts} tin" + (" ⚠ nhiều tin" if parts > 1 else ""))
+            chars, parts, unicode = st.sms_info(r["rendered"])
+            check = r["error"] or (
+                f"{'⚠ ' if parts > 1 else 'OK · '}{chars} ký tự · {parts} SMS · "
+                f"{'Unicode' if unicode else 'GSM-7'}"
+            )
             content = (f"[{r['template']}] " if r["template"] else "") + r["rendered"]
             vals = [r["phone"], r["name"], r["case"], r["due"], r["amount"], content, check, sent_label(r["status"])]
             for col, value in enumerate(vals, start=1):
                 item = QTableWidgetItem(str(value))
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                item.setBackground(QColor("#000000"))
+                item.setForeground(QColor("#ffffff"))
                 if col == 6:
                     item.setToolTip(r["rendered"])
                 if col == 8:   # rê chuột vào trạng thái: xem chi tiết / lý do lỗi
                     item.setToolTip(" · ".join(filter(None, [r["status"], r.get("detail", "")])))
-                    if value == "Đã gửi":
-                        item.setForeground(QColor(COLOR_OK))
-                    elif value == UNCONFIRMED:
-                        item.setForeground(QColor(COLOR_WARN))
                 self.table.setItem(display_row, col, item)
-
-            if r["error"]:
-                for col in range(1, 9):
-                    self.table.item(display_row, col).setBackground(Qt.GlobalColor.yellow)
-                    self.table.item(display_row, col).setForeground(Qt.GlobalColor.black)
         sm = self.table.selectionModel()
         for display_row, idx in enumerate(self.visible):
             if idx in keep:
@@ -1057,6 +1079,13 @@ class MainWindow(QMainWindow):
                           sm.SelectionFlag.Select | sm.SelectionFlag.Rows)
         self.table.blockSignals(False)
         self.template_panel.update_customer()
+        self.update_send_button_state()
+
+    def update_send_button_state(self):
+        if not hasattr(self, "send_btn"):
+            return
+        chosen = [r for r in self.rows if r["selected"]]
+        self.send_btn.setEnabled(bool(chosen) and not any(r["error"] for r in chosen) and not self.is_sending())
 
     def selected_indices(self):
         """Chỉ số (trong self.rows) của các dòng đang tô chọn trong bảng."""
@@ -1177,6 +1206,7 @@ class MainWindow(QMainWindow):
     def set_selected(self, idx, selected):
         if 0 <= idx < len(self.rows):
             self.rows[idx]["selected"] = selected
+        self.update_send_button_state()
 
     def set_all_selected(self, value):
         for r in self.rows:
@@ -1319,10 +1349,8 @@ class MainWindow(QMainWindow):
             label = sent_label(r["status"])
             item.setText(label)
             item.setToolTip(" · ".join(filter(None, [r["status"], r.get("detail", "")])))
-            if not r["error"]:
-                item.setForeground(QColor(COLOR_OK) if label == "Đã gửi"
-                                   else QColor(COLOR_WARN) if label == UNCONFIRMED
-                                   else self.table.palette().text().color())
+            item.setBackground(QColor("#000000"))
+            item.setForeground(QColor("#ffffff"))
 
     def on_sms_finished(self):
         self.send_btn.setEnabled(True)

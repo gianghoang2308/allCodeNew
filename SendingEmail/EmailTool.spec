@@ -10,5 +10,5 @@ a = Analysis(['app_gui_pro.py'], pathex=[], binaries=binaries, datas=datas, hidd
              noarchive=False, optimize=0)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='EmailTool', debug=False, strip=False, upx=False,
-          console=False, disable_windowed_traceback=False)
+          console=False, disable_windowed_traceback=False, icon='email_icon.ico')
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='EmailTool')

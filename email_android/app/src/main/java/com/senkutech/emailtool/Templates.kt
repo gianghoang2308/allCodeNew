@@ -1,12 +1,19 @@
 package com.senkutech.emailtool
 
 /** Mẫu email: tiêu đề + nội dung chữ thường (html = true: mẫu HTML cũ chép từ bản PC). */
-data class EmailTemplate(val name: String, val subject: String, val text: String, val html: Boolean = false)
+data class EmailTemplate(
+    val name: String,
+    val subject: String,
+    val text: String,
+    val html: Boolean = false,
+    val group: String = "notice",
+    val builtin: Boolean = false,
+)
 
 /** Port của email_templates.py (bản PC): biến {tên cột Excel}, nội dung -> HTML Times New Roman 12pt. */
 object Tpl {
     val PLACEHOLDER_RE = Regex("\\{([^{}\\n]+)\\}")
-    const val PLACEHOLDER_HINT = "Gõ {tên cột Excel} để điền thông tin khách, ví dụ {hoten} {mahd} {sotien} {han}"
+    const val PLACEHOLDER_HINT = "Gõ {tên cột Excel} để điền thông tin khách, ví dụ {ten} {hd} {dpd} {han} {min} {dn} {lh}"
     private const val FONT_STYLE = "font-family:'Times New Roman',Times,serif; font-size:12pt; line-height:1.5; color:#000000;"
 
     /** Biến chuẩn -> các tên cột Excel chấp nhận (viết thường). */
@@ -14,12 +21,25 @@ object Tpl {
         "email" to listOf("email", "t24_email", "e-mail", "thư điện tử", "địa chỉ email"),
         "hoten" to listOf("hoten", "tên khách", "họ tên", "họ tên khách hàng", "họ và tên", "tên khách hàng", "khách hàng", "tên"),
         "mahd" to listOf("mahd", "thông tin khoản vay", "số khoản vay", "mã hợp đồng", "mã hđ", "số hợp đồng", "hợp đồng"),
+        "makh" to listOf("makh", "mã khách hàng", "mã kh", "cif"),
         "han" to listOf("han", "hanthanhtoan", "hạn thanh toán", "hạn", "ngày đến hạn", "ngày thanh toán", "hạn tt"),
-        "sotien" to listOf("sotien", "od", "số tiền", "số tiền thanh toán", "số tiền cần thanh toán", "tiền"),
+        "sotien" to listOf("sotien", "od", "số tiền", "số tiền thanh toán", "số tiền cần thanh toán", "số tiền thanh toán tối thiểu", "tiền"),
+        "tongduno" to listOf("tongduno", "tổng dư nợ", "dư nợ", "tổng tiền quá hạn", "tổng nợ"),
         "noidung" to listOf("noidung", "nội dung", "ghi chú"),
         "songay" to listOf("songay", "dpd ld", "dpd_ld", "số ngày quá hạn", "số ngày quá hạ", "so ngay qua han", "dpd", "số ngày"),
         "sdt" to listOf("sdt", "t24_mobile", "mobile", "sđt", "số điện thoại", "điện thoại", "phone"),
+        "lh" to listOf("lh", "sđt liên hệ", "sdt liên hệ", "số điện thoại liên hệ", "sđt người nhận liên lạc", "liên hệ"),
     )
+
+    const val DEFAULT_CONTACT_PHONE = "0964.598.194"
+    /** Tên ngắn dùng trong mẫu (giống tool máy tính). */
+    val SHORT_FIELD_ALIASES = mapOf("ten" to "hoten", "hd" to "mahd", "dpd" to "songay", "min" to "sotien", "dn" to "tongduno")
+
+    /** Hạn thanh toán suy ra từ số ngày quá hạn (hôm nay - số ngày), dd/MM/yyyy; null nếu không phải số. */
+    fun deriveDue(songay: String?, today: java.time.LocalDate = java.time.LocalDate.now()): String? {
+        val m = Regex("""^\s*(\d+)(?:[.,]0+)?\s*$""").find(songay ?: "") ?: return null
+        return today.minusDays(m.groupValues[1].toLong()).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+    }
 
     /** Khớp gần đúng tên cột khi không trùng tên chuẩn (chạy sau khi đã khớp đúng mọi cột) — như bản PC. */
     val LOOSE_MATCH: Map<String, (String) -> Boolean> = mapOf(
@@ -30,16 +50,21 @@ object Tpl {
         "han" to { h -> "hạn" in h && "quá hạ" !in h && "số ngày" !in h },
         "sotien" to { h -> "tiền" in h },
         "noidung" to { h -> "nội dung" in h },
-        "sdt" to { h -> "điện thoại" in h },
+        "sdt" to { h -> "điện thoại" in h && "liên hệ" !in h },
+        "makh" to { h -> "mã khách" in h || "mã kh" in h },
+        "tongduno" to { h -> "dư nợ" in h || "tổng tiền" in h },
+        "lh" to { h -> "liên hệ" in h || "liên lạc" in h },
     )
 
     val PLACEHOLDER_LABELS: Map<String, String> = linkedMapOf(
         "hoten" to "Tên khách", "mahd" to "Số hợp đồng", "han" to "Hạn thanh toán", "sotien" to "Số tiền",
         "songay" to "Số ngày quá hạn", "email" to "Email", "sdt" to "Số điện thoại", "noidung" to "Nội dung (Excel)",
+        "makh" to "Mã khách hàng", "tongduno" to "Tổng tiền quá hạn", "lh" to "SĐT liên hệ",
     )
     val SAMPLE_VALUES = mapOf(
         "hoten" to "Nguyễn Văn A", "mahd" to "HD000123", "han" to "20/11/2026", "sotien" to "2.000.000",
         "email" to "khachhang@example.com", "noidung" to "Ghi chú mẫu", "songay" to "15", "sdt" to "0901234567",
+        "makh" to "KH0001", "tongduno" to "5.000.000", "lh" to DEFAULT_CONTACT_PHONE,
     )
     /** Cột chỉ để quản lý, không thành biến/nút chèn. */
     val IGNORED_COLUMNS = setOf("stt", "tt", "trạng thái", "trang thai", "trangthai")
@@ -48,12 +73,13 @@ object Tpl {
     const val CUSTOM_NAME = "Nội dung riêng (Excel)"
 
     /** Mẫu Excel chuẩn dùng chung cho các tool. */
-    val STANDARD_HEADERS = listOf("Họ và tên", "Mã hợp đồng", "Số ngày quá hạn", "Số tiền thanh toán", "Số điện thoại",
-        "Email", "Hạn thanh toán", "Nội dung")
+    val STANDARD_HEADERS = listOf("STT", "Số hợp đồng", "Mã khách hàng", "Tên khách hàng", "Tổng tiền quá hạn", "Số ngày quá hạn",
+        "Số tiền thanh toán tối thiểu", "Số điện thoại", "Email")
     val EXPORT_HEADERS = STANDARD_HEADERS + "Trạng thái"
     val DEFAULT_CHIPS: List<Pair<String, String>> = PLACEHOLDER_LABELS.toList()
 
-    val DEFAULT_TEMPLATES = listOf(
+    /** Bộ mẫu cũ (bản trước): chỉ dùng để nhận ra và bỏ các mẫu mặc định cũ khi đọc file đã lưu. */
+    private val LEGACY_TEMPLATES = listOf(
         EmailTemplate("Nhắc trước hạn",
             "Thông báo sắp đến hạn thanh toán hợp đồng {mahd}",
             "Kính gửi Quý khách {hoten},\n\nChúng tôi xin thông báo hợp đồng số {mahd} của Quý khách sẽ đến hạn thanh toán vào ngày {han}, với số tiền {sotien} đồng.\n\nQuý khách vui lòng sắp xếp thanh toán đúng hạn để tránh phát sinh phí phạt chậm trả. Xin chân thành cảm ơn Quý khách đã đồng hành cùng chúng tôi.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
@@ -126,7 +152,85 @@ object Tpl {
     )
 
     /** Mẫu cảm ơn đã thanh toán đã bỏ: xóa luôn khỏi file mẫu đã lưu khi đọc. */
-    val REMOVED_TEMPLATES = setOf("Cảm ơn đã thanh toán", "VPB - Xác nhận đã thanh toán")
+    val REMOVED_TEMPLATES = setOf("Cảm ơn đã thanh toán", "VPB - Xác nhận đã thanh toán") + LEGACY_TEMPLATES.map { it.name }
+
+    val GROUPS: Map<String, String> = linkedMapOf("notice" to "Thông báo", "request" to "Đề nghị thanh toán", "warning" to "Cảnh báo thanh toán")
+    const val DEFAULT_GROUP = "notice"
+    fun groupOf(g: String?): String = if (g != null && g in GROUPS) g else DEFAULT_GROUP
+
+    private fun t(group: String, name: String, subject: String, text: String) =
+        EmailTemplate(name, subject, text.replace(Regex(" {2,}"), " "), group = group, builtin = true)
+
+    private const val SIGN = "Tran trong,\nVPBank"
+    private const val HEAD = "Kinh gui Quy khach {ten},\n\n"
+
+    // Giữ giống hệt email_notice_templates.py (tool Email máy tính).
+    val DEFAULT_TEMPLATES = listOf(
+        t("notice", "Thông báo khoản vay", "Thong bao thanh toan hop dong {hd}",
+            HEAD + "VPBank thong bao thong tin khoan vay cua Quy khach:\n- Ho ten: {ten}\n- Ma hop dong: {hd}\n- So ngay qua han: {dpd} ngay\n" +
+                "- Han thanh toan: {han}\n- So tien thanh toan toi thieu: {min}\n- Tong du no: {dn}\n" +
+                "De nghi Quy khach kiem tra thong tin va chu dong thuc hien nghia vu thanh toan theo hop dong.\n\n" +
+                "Moi thong tin can ho tro, Quy khach vui long lien he: {lh}.\n\n$SIGN"),
+        t("notice", "Cập nhật hợp đồng", "Cap nhat hop dong vay {hd}",
+            HEAD + "VPBank gui den Quy khach thong tin cap nhat ve hop dong vay {hd}.\n\n" +
+                "Tinh trang hien tai: Qua han {dpd} ngay.\nHan thanh toan: {han}.\nSo tien thanh toan toi thieu: {min}.\nTong du no: {dn}.\n\n" +
+                "Quy khach vui long chu dong kiem tra va sap xep thanh toan.\n\nLien he ho tro: {lh}.\n\n$SIGN"),
+        t("notice", "Thông tin quá hạn", "Thong tin qua han hop dong {hd}",
+            HEAD + "VPBank thong tin khoan vay theo hop dong {hd} hien dang ghi nhan {dpd} ngay qua han.\n\n" +
+                "Thong tin thanh toan:\n- Han thanh toan: {han}\n- So tien toi thieu: {min}\n- Tong du no: {dn}\n" +
+                "De nghi Quy khach chu dong theo doi nghia vu thanh toan va lien he {lh} neu can ho tro.\n\n$SIGN"),
+        t("notice", "Chi tiết khoản vay", "Chi tiet khoan vay hop dong {hd}",
+            HEAD + "VPBank gui thong tin chi tiet hop dong vay:\n\n" +
+                "Ma hop dong: {hd}\nSo ngay qua han: {dpd}\nHan thanh toan: {han}\nSo tien toi thieu can thanh toan: {min}\nTong du no: {dn}\n\n" +
+                "Quy khach vui long kiem tra thong tin va thuc hien thanh toan theo nghia vu hop dong.\n\nHotline ho tro: {lh}.\n\n$SIGN"),
+        t("notice", "Kiểm tra thanh toán", "Kiem tra thanh toan hop dong {hd}",
+            HEAD + "VPBank de nghi Quy khach kiem tra tinh trang thanh toan cua hop dong {hd}.\n\n" +
+                "Khoan vay hien qua han {dpd} ngay.\nHan thanh toan: {han}.\nThanh toan toi thieu: {min}.\nTong du no: {dn}.\n\n" +
+                "Neu da thanh toan, Quy khach vui long doi soat giao dich. Neu can ho tro, vui long lien he {lh}.\n\n$SIGN"),
+        t("request", "Đề nghị thanh toán", "De nghi thanh toan hop dong {hd}",
+            HEAD + "VPBank de nghi Quy khach chu dong thuc hien nghia vu thanh toan doi voi hop dong {hd}.\n\n" +
+                "Tinh trang qua han: {dpd} ngay.\nHan thanh toan: {han}.\nSo tien toi thieu: {min}.\nTong du no: {dn}.\n\n" +
+                "Quy khach vui long uu tien sap xep thanh toan trong thoi gian som nhat.\n\nLien he ho tro: {lh}.\n\n$SIGN"),
+        t("request", "Khắc phục quá hạn", "Khac phuc qua han hop dong {hd}",
+            HEAD + "VPBank ghi nhan hop dong {hd} dang qua han {dpd} ngay.\n\nDe nghi Quy khach kiem tra va khac phuc tinh trang qua han.\n\n" +
+                "So tien thanh toan toi thieu: {min}.\nTong du no: {dn}.\nHan thanh toan: {han}.\n\n" +
+                "Neu gap kho khan trong qua trinh thanh toan, Quy khach vui long lien he {lh} de duoc huong dan.\n\n$SIGN"),
+        t("request", "Nhắc nghĩa vụ thanh toán", "Nhac nghia vu thanh toan hop dong {hd}",
+            HEAD + "VPBank gui email nhac lai nghia vu thanh toan theo hop dong {hd}.\n\n" +
+                "So ngay qua han: {dpd}.\nHan thanh toan: {han}.\nSo tien toi thieu can thanh toan: {min}.\nTong du no: {dn}.\n\n" +
+                "De nghi Quy khach chu dong kiem tra va hoan thanh nghia vu thanh toan.\n\nThong tin ho tro: {lh}.\n\n$SIGN"),
+        t("request", "Phản hồi kế hoạch thanh toán", "Phan hoi ke hoach thanh toan hop dong {hd}",
+            HEAD + "VPBank de nghi Quy khach phan hoi ve ke hoach thanh toan doi voi hop dong {hd} dang qua han {dpd} ngay.\n\n" +
+                "Han thanh toan: {han}.\nSo tien toi thieu: {min}.\nTong du no: {dn}.\n\n" +
+                "Truong hop chua the thanh toan, Quy khach vui long lien he {lh} de trao doi va tim hieu phuong an ho tro phu hop.\n\n$SIGN"),
+        t("request", "Ưu tiên xử lý nghĩa vụ", "Uu tien xu ly nghia vu hop dong {hd}",
+            HEAD + "VPBank de nghi Quy khach uu tien xu ly nghia vu thanh toan cua hop dong {hd}.\n\n" +
+                "Khoan vay da qua han {dpd} ngay.\nHan thanh toan: {han}.\nThanh toan toi thieu: {min}.\nTong du no: {dn}.\n\n" +
+                "Quy khach vui long chu dong thanh toan va lien he {lh} neu can ho tro.\n\n$SIGN"),
+        t("warning", "Cảnh báo khoản vay", "Canh bao qua han hop dong {hd}",
+            HEAD + "VPBank thong bao hop dong {hd} hien dang qua han {dpd} ngay.\n\n" +
+                "Thong tin cong no:\n- Han thanh toan: {han}\n- So tien toi thieu: {min}\n- Tong du no: {dn}\n" +
+                "Viec cham thanh toan co the lam phat sinh lai, phi theo hop dong va anh huong den lich su tin dung theo quy dinh.\n\n" +
+                "De nghi Quy khach chu dong xu ly.\n\nLien he: {lh}.\n\n$SIGN"),
+        t("warning", "Lưu ý tình trạng quá hạn", "Luu y qua han hop dong {hd}",
+            HEAD + "VPBank luu y Quy khach ve tinh trang qua han cua hop dong {hd}.\n\n" +
+                "So ngay qua han: {dpd}.\nHan thanh toan: {han}.\nSo tien toi thieu: {min}.\nTong du no: {dn}.\n\n" +
+                "Tinh trang cham tra co the anh huong den lich su tin dung theo quy dinh hien hanh.\n\n" +
+                "De nghi Quy khach kiem tra va chu dong thanh toan.\n\nHo tro: {lh}.\n\n$SIGN"),
+        t("warning", "Khẩn trương khắc phục", "Khan truong khac phuc qua han hop dong {hd}",
+            HEAD + "VPBank de nghi Quy khach khan truong khac phuc tinh trang qua han cua hop dong {hd}.\n\n" +
+                "Tinh trang qua han: {dpd} ngay.\nHan thanh toan: {han}.\nThanh toan toi thieu: {min}.\nTong du no: {dn}.\n\n" +
+                "Vui long chu dong thuc hien nghia vu thanh toan hoac lien he {lh} de duoc huong dan.\n\n$SIGN"),
+        t("warning", "Phản hồi tình trạng thanh toán", "Phan hoi tinh trang thanh toan hop dong {hd}",
+            HEAD + "VPBank ghi nhan hop dong {hd} chua duoc khac phuc tinh trang qua han {dpd} ngay.\n\n" +
+                "Thong tin thanh toan:\n- Han thanh toan: {han}\n- So tien toi thieu: {min}\n- Tong du no: {dn}\n" +
+                "De nghi Quy khach chu dong kiem tra va phan hoi tinh trang thanh toan.\n\nLien he: {lh}.\n\n$SIGN"),
+        t("warning", "Thông báo nghĩa vụ thanh toán", "Thong bao nghia vu thanh toan hop dong {hd}",
+            HEAD + "VPBank de nghi Quy khach nghiem tuc thuc hien nghia vu thanh toan theo hop dong {hd}.\n\n" +
+                "Khoan vay dang qua han {dpd} ngay.\nHan thanh toan: {han}.\nSo tien toi thieu: {min}.\nTong du no: {dn}.\n\n" +
+                "Truong hop khong khac phuc, ngan hang co the xem xet cac bien phap xu ly theo hop dong va quy dinh phap luat.\n\n" +
+                "Lien he ho tro: {lh}.\n\n$SIGN"),
+    )
 
     private val SPACES = Regex("\\s+")
     fun norm(value: String?): String = (value ?: "").lowercase().trim().split(SPACES).filter { it.isNotEmpty() }.joinToString(" ")
@@ -134,6 +238,7 @@ object Tpl {
     fun fieldFor(name: String): String? {
         val n = norm(name)
         if (n in FIELD_ALIASES) return n
+        SHORT_FIELD_ALIASES[n]?.let { return it }
         return FIELD_ALIASES.entries.firstOrNull { n in it.value }?.key
     }
 
@@ -158,6 +263,10 @@ object Tpl {
 
     fun unresolved(text: String, resolve: (String) -> String?): List<String> =
         PLACEHOLDER_RE.findAll(legacyBraces(text)).filter { resolve(it.groupValues[1]) == null }.map { it.value }.distinct().toList()
+
+    fun missingValues(text: String, resolve: (String) -> String?): List<String> =
+        PLACEHOLDER_RE.findAll(legacyBraces(text)).filter { resolve(it.groupValues[1]).isNullOrBlank() }
+            .map { it.value }.distinct().toList()
 
     fun escapeHtml(s: String): String = buildString(s.length) {
         for (c in s) when (c) {
@@ -208,15 +317,12 @@ object Tpl {
         return due?.let { java.time.temporal.ChronoUnit.DAYS.between(it, today).toInt() }
     }
 
-    /** Tên mẫu tự gán theo số ngày quá hạn (ô Nội dung trống). Ưu tiên mẫu VPB, chưa có thì dùng mẫu cũ. */
+    /** Tên mẫu tự gán theo số ngày quá hạn (ô Nội dung trống): ≤10 ngày Thông báo, ≤30 Đề nghị, còn lại Cảnh báo. */
     fun autoTemplateNames(days: Int?): List<String> = when {
         days == null -> emptyList()
-        days < 0 -> listOf("VPB - Nhắc trước hạn", "Nhắc trước hạn")
-        days == 0 -> listOf("VPB - Thông báo đến hạn", "Đến hạn thanh toán")
-        days <= 10 -> listOf("VPB - Quá hạn 1-10 ngày", "Quá hạn (lần 1)")
-        days <= 30 -> listOf("VPB - Cảnh báo quá hạn", "Quá hạn (lần 1)")
-        days <= 90 -> listOf("VPB - Quá hạn ảnh hưởng tín dụng", "Quá hạn kéo dài")
-        else -> listOf("VPB - Thông báo cuối", "Thông báo cuối")
+        days <= 10 -> listOf("Thông báo khoản vay")
+        days <= 30 -> listOf("Đề nghị thanh toán")
+        else -> listOf("Cảnh báo khoản vay")
     }
 
     fun autoTemplate(templates: List<EmailTemplate>, days: Int?): EmailTemplate? =

@@ -153,6 +153,14 @@ def test_login_finished_resets_and_calls_callback_once():
     done.assert_called_once()
 
 
+def test_unverified_background_check_keeps_saved_session():
+    app = FakeApp()
+    tab = make_tab(app, "A", zalo_name="Zalo A")
+    gui.AccountTab._mark_session_unverified(tab)
+    assert tab.account["zalo_name"] == "Zalo A"
+    assert tab.statuses[-1] == "Phiên đã lưu — sẽ tự kết nối khi gửi"
+
+
 # ---------------- ZaloSenderApp._login_next ----------------
 def test_login_next_starts_even_while_qr_open(monkeypatch):
     """Hàng đợi không tự chờ nữa: tab kế tiếp bắt đầu ngay, cổng QR giữ cửa sổ của nó ngoài màn hình tới lượt."""

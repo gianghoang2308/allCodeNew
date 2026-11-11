@@ -141,6 +141,7 @@ fun MainScreen(
     val sending by AppState.sending.collectAsState()
     val progress by AppState.progress.collectAsState()
     val summary by AppState.finishedSummary.collectAsState()
+    val noAccent by AppState.noAccent.collectAsState()
 
     var screen by remember { mutableStateOf(Screen.Main) }
     var popup by remember { mutableStateOf<Popup?>(null) }
@@ -292,8 +293,7 @@ fun MainScreen(
                         OutlinedButton(onClick = { pickRandom = true }, enabled = !sending && rows.isNotEmpty(),
                             contentPadding = PaddingValues(horizontal = 10.dp)) { Text("🎲 Random") }
                         Spacer(Modifier.weight(1f))
-                        // Luôn gửi không dấu (160 ký tự/tin) để tiết kiệm cước - giống tool máy tính, không cho tắt
-                        Text("Không dấu", fontSize = 13.sp)
+                        Text("Gửi không dấu (tối đa 1 SMS)", fontSize = 13.sp)
                         Switch(checked = true, onCheckedChange = null, enabled = false)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -497,10 +497,11 @@ fun MessageDialog(
     var warn by remember { mutableStateOf("") }
     val chips by AppState.chips.collectAsState()
     val templates by AppState.templates.collectAsState()
+    val noAccent by AppState.noAccent.collectAsState()
     var confirmLong by remember { mutableStateOf(false) }   // đã cảnh báo "có thể thành nhiều tin", bấm Lưu lần nữa để lưu
 
     val resolve: (String) -> String? = { n -> customer?.value(n) ?: if (customer == null) Tpl.sampleValue(n) else null }
-    val preview = Tpl.renderMessage(tf.text.trim(), resolve)   // luôn gửi không dấu, tên dài thì rút gọn
+    val preview = Tpl.renderMessage(tf.text.trim(), resolve, noAccent)
     val (worstChars, worstParts) = Tpl.worstCaseInfo(tf.text.trim())
 
     fun insert(s: String) {
@@ -649,6 +650,7 @@ private fun TemplatesScreen(onBack: () -> Unit, onPopup: (Popup) -> Unit) {
     val templates by AppState.templates.collectAsState()
     val group by AppState.currentGroup.collectAsState()
     val rows by AppState.rows.collectAsState()
+    val noAccent by AppState.noAccent.collectAsState()
     var editIndex by remember { mutableStateOf<Int?>(null) }   // -1 = thêm mới
     var deleteIndex by remember { mutableStateOf<Int?>(null) }
     val sample = rows.firstOrNull { it.selected } ?: rows.firstOrNull()
@@ -667,23 +669,26 @@ private fun TemplatesScreen(onBack: () -> Unit, onPopup: (Popup) -> Unit) {
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Text("Khi import, ô Nội dung trống sẽ tự gán mẫu theo số ngày quá hạn:\n" +
-                    "< 0: Nhắc trước hạn · 0: Đến hạn hôm nay · > 0: Thông báo ngắn\n" +
-                    "(giữ đúng tên mẫu để tự gán hoạt động; tin luôn gửi không dấu)", fontSize = 12.sp, color = Color.Gray)
+                    "≤ 10 ngày: nhóm Thông báo · ≤ 30 ngày: nhóm Đề nghị · > 30 ngày: nhóm Cảnh báo\n" +
+                    "({lh} mặc định 0964.598.194)", fontSize = 12.sp, color = Color.Gray)
                 GroupTabs(templates)
             }
             items(templates.indices.filter { templates[it].group == group }) { i ->
                 val t = templates[i]
                 val (worstChars, worstParts) = Tpl.worstCaseInfo(t.text)
-                Card(Modifier.fillMaxWidth().clickable { editIndex = i }) {
+                Card(Modifier.fillMaxWidth().clickable(enabled = !t.builtin) { editIndex = i }) {
                     Column(Modifier.padding(12.dp)) {
                         Text(t.name, fontWeight = FontWeight.SemiBold)
                         Text(t.text, fontSize = 13.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                        Text(Tpl.smsInfoText(Tpl.renderMessage(t.text) { n -> sample?.value(n) ?: Tpl.sampleValue(n) }), fontSize = 11.sp, color = Color.Gray)
+                        Text(Tpl.smsInfoText(Tpl.renderMessage(t.text, value = { n -> sample?.value(n) ?: Tpl.sampleValue(n) },
+                            noAccent = noAccent)), fontSize = 11.sp, color = Color.Gray)
                         if (worstParts > 1) Text("⚠ Tên/số tiền dài nhất: $worstChars ký tự = $worstParts tin", fontSize = 11.sp, color = AMBER)
                         Row {
                             Spacer(Modifier.weight(1f))
-                            TextButton(onClick = { editIndex = i }) { Text("Sửa") }
-                            TextButton(onClick = { deleteIndex = i }) { Text("Xóa", color = RED) }
+                            if (!t.builtin) {
+                                TextButton(onClick = { editIndex = i }) { Text("Sửa") }
+                                TextButton(onClick = { deleteIndex = i }) { Text("Xóa", color = RED) }
+                            }
                         }
                     }
                 }

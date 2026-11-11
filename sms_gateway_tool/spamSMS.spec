@@ -1,6 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
 # Build (onedir):  python -m PyInstaller spamSMS.spec --noconfirm
 # Ket qua: dist\SMSTool\spamSMS.exe (+ _internal\). Dong goi + nen zip: ..\build_tools.ps1 -Only SMS
+import os
+
 from PyInstaller.utils.hooks import collect_all
 
 datas = [('icon.ico', '.')]
@@ -12,7 +14,7 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 a = Analysis(
     ['main.py'],
-    pathex=[],
+    pathex=[os.path.abspath(os.path.join(SPECPATH, ".."))],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,

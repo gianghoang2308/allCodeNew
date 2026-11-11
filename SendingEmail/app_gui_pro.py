@@ -50,7 +50,8 @@ def eligible_email_rows(rows):
 def row_value(row: dict, name: str) -> str | None:
     """Giá trị biến {name} của 1 khách; None nếu file Excel không có cột tương ứng."""
     field = et.field_for(name)
-    return row["fields"].get(field if field else et.norm(name))
+    value = row["fields"].get(field if field else et.norm(name))
+    return et.DEFAULT_CONTACT_PHONE if value is None and field == "lh" else value
 
 
 CUSTOM_NAME = "Nội dung riêng (Excel)"
@@ -62,8 +63,11 @@ LOOSE_MATCH = {
     "mahd": lambda h: "hợp đồng" in h or "mã hđ" in h,
     "han": lambda h: "hạn" in h and "quá hạ" not in h and "số ngày" not in h,
     "sotien": lambda h: "tiền" in h,
+    "tongduno": lambda h: "dư nợ" in h or "du no" in h,
     "noidung": lambda h: "nội dung" in h,
-    "sdt": lambda h: "điện thoại" in h,
+    "sdt": lambda h: "điện thoại" in h and "liên hệ" not in h,
+    "makh": lambda h: "mã khách" in h,
+    "lh": lambda h: "liên hệ" in h,
 }
 
 
@@ -101,7 +105,8 @@ def parse_excel_rows(rows, templates: list[dict]):
 
     mapped = set(col_map.values())
     extra = [i for i, h in enumerate(header) if h and i not in mapped and h not in et.IGNORED_COLUMNS]
-    chips = [(k, et.PLACEHOLDER_LABELS[k]) for k in et.PLACEHOLDER_LABELS if k in col_map]
+    chips = [(k, et.PLACEHOLDER_LABELS[k]) for k in et.PLACEHOLDER_LABELS
+             if k in col_map or k == "lh" or (k == "han" and "songay" in col_map)]
     chips += [(originals[i], originals[i]) for i in extra]
 
     tcol = next((i for i, h in enumerate(header) if h in ("trạng thái", "trang thai", "trangthai")), None)
@@ -112,8 +117,13 @@ def parse_excel_rows(rows, templates: list[dict]):
         for key, i in col_map.items():
             fields[key] = et.format_cell(row[i] if i < len(row) else None)
         fields["email"] = fields["email"].lower()
-        if "sotien" in fields:
-            fields["sotien"] = et.format_money(fields["sotien"])
+        if not fields.get("lh"):
+            fields["lh"] = et.DEFAULT_CONTACT_PHONE
+        if "han" not in col_map and fields.get("songay"):
+            fields["han"] = et.derive_due(fields["songay"])
+        for money_field in ("sotien", "tongduno"):
+            if money_field in fields:
+                fields[money_field] = et.format_money(fields[money_field])
         for h in ["sdt"] + [header[i] for i in extra if "điện thoại" in header[i]]:   # Excel bỏ mất số 0 đầu của SĐT
             if fields.get(h, "").isdigit() and len(fields[h]) == 9:
                 fields[h] = "0" + fields[h]
@@ -146,7 +156,7 @@ def export_rows(data_rows) -> list[list]:
     for n, r in enumerate(data_rows, 1):
         tpl, f = r["tpl"], r["fields"]
         body = et.render_plain(tpl, lambda name, r=r: row_value(r, name)) if tpl else ""
-        out.append([r["hoten"], r["mahd"], f.get("songay", ""), r["sotien"], f.get("sdt", ""),
+        out.append([r["hoten"], r["mahd"], f.get("songay", ""), r["sotien"], f.get("tongduno", ""), f.get("sdt", ""),
                     r["email"], r["han"], body, sent_label(r["status"])])
     return out
 
@@ -288,7 +298,8 @@ class EmailTextDialog(ctk.CTkToplevel):
             self.txt.tag_remove(tag, "1.0", "end")
         content = self.txt.get("1.0", "end-1c")
         for m in et.PLACEHOLDER_RE.finditer(content):
-            tag = "ph" if self.resolve(m.group(1)) is not None else "ph_bad"
+            value = self.resolve(m.group(1))
+            tag = "ph" if value is not None and str(value).strip() else "ph_bad"
             self.txt.tag_add(tag, f"1.0+{m.start()}c", f"1.0+{m.end()}c")
         self._update_preview()
 
@@ -325,19 +336,42 @@ class TemplatePanel(ctk.CTkFrame):
         self.lbl_customer = ctk.CTkLabel(self, text="", wraplength=290, justify="left", anchor="w",
                                          font=ctk.CTkFont(size=12))
         self.lbl_customer.pack(fill="x", padx=10, pady=(0, 5))
+        self.group = "notice"
+        self.group_buttons = {}
+        group_row = ctk.CTkFrame(self, fg_color="transparent")
+        group_row.pack(fill="x", padx=5, pady=(0, 5))
+        for key, title in et.GROUPS.items():
+            button = ctk.CTkButton(group_row, text=title, height=28, font=ctk.CTkFont(size=11),
+                                   command=lambda k=key: self.set_group(k))
+            button.grid(row=0, column=len(self.group_buttons), sticky="ew", padx=2)
+            self.group_buttons[key] = button
+        for column in range(len(self.group_buttons)):
+            group_row.grid_columnconfigure(column, weight=1, uniform="template-group")
         self.bodies: list[tuple[ctk.CTkLabel, dict]] = []
         self.list = ctk.CTkScrollableFrame(self, fg_color="transparent")
         self.list.pack(fill="both", expand=True, padx=5)
         ctk.CTkButton(self, text="+ Nhập mẫu mới", command=self.add).pack(fill="x", padx=10, pady=(8, 4))
         ctk.CTkButton(self, text="🎲 Random mẫu cho người nhận", fg_color="#d35400", hover_color="#e67e22",
-                      command=lambda: self.app.random_templates(self.templates)).pack(fill="x", padx=10, pady=(4, 10))
+                      command=lambda: self.app.random_templates(
+                          [t for t in self.templates if t.get("group", "notice") == self.group])
+                      ).pack(fill="x", padx=10, pady=(4, 10))
+        self.render()
+
+    def set_group(self, key: str):
+        self.group = key
         self.render()
 
     def render(self):
         for w in self.list.winfo_children():
             w.destroy()
         self.bodies = []
+        for key, button in self.group_buttons.items():
+            active = key == self.group
+            button.configure(fg_color="#1f6aa5" if active else ("#34495e" if key == "notice" else
+                                                                "#b7791f" if key == "request" else "#c0392b"))
         for i, t in enumerate(self.templates):
+            if t.get("group", "notice") != self.group:
+                continue
             card = ctk.CTkFrame(self.list, corner_radius=8, border_width=1, border_color=BORDER_IDLE)
             card.pack(fill="x", pady=4)
             title = t["name"] + ("  (HTML)" if t.get("html") else "")
@@ -347,8 +381,10 @@ class TemplatePanel(ctk.CTkFrame):
             self.bodies.append((body, t))
             row = ctk.CTkFrame(card, fg_color="transparent")
             row.pack(fill="x", padx=6, pady=6)
-            for text, color, cmd in (("Sao chép", "#1f6aa5", self.copy), ("Áp dụng", "#27ae60", self.apply),
-                                     ("Sửa", "#34495e", self.edit), ("Xóa", "#7f8c8d", self.remove)):
+            actions = [("Sao chép", "#1f6aa5", self.copy), ("Áp dụng", "#27ae60", self.apply)]
+            if not t.get("builtin_id"):
+                actions.extend((("Sửa", "#34495e", self.edit), ("Xóa", "#7f8c8d", self.remove)))
+            for text, color, cmd in actions:
                 ctk.CTkButton(row, text=text, width=58, height=26, fg_color=color, font=ctk.CTkFont(size=12),
                               command=lambda c=cmd, n=i: c(n)).pack(side="left", padx=2, expand=True, fill="x")
         self.update_customer()
@@ -359,7 +395,8 @@ class TemplatePanel(ctk.CTkFrame):
             idx, r = row
             self.lbl_customer.configure(
                 text=f"Khách đang chọn (dòng {idx + 1}): {r['hoten'] or '-'}\n"
-                     f"HĐ {r['mahd'] or '-'} · {r['sotien'] or '-'}đ · hạn {r['han'] or '-'}",
+                     f"HĐ {r['mahd'] or '-'} · tối thiểu {r['sotien'] or '-'}đ · "
+                     f"dư nợ {r['fields'].get('tongduno') or '-'}đ · hạn {r['han'] or '-'}",
                 text_color=COLOR_OK)
             resolve = lambda name: row_value(r, name)
         else:
@@ -368,6 +405,9 @@ class TemplatePanel(ctk.CTkFrame):
             resolve = lambda name: None
         for label, t in self.bodies:
             text = f"✉ {et.fill(t['subject'], resolve)}\n{et.render_plain(t, resolve)}"
+            missing = et.missing_values(t["subject"] + "\n" + t["text"], resolve)
+            if row and missing:
+                text += "\n\nThiếu dữ liệu: " + ", ".join(dict.fromkeys(missing))
             label.configure(text=text if len(text) <= 240 else text[:240] + "…",
                             text_color=TEXT_MAIN if row else TEXT_DIM)
 
@@ -404,7 +444,7 @@ class TemplatePanel(ctk.CTkFrame):
         def on_save(tpl):
             if self._name_taken(tpl["name"]):
                 return False
-            self.templates.append(tpl)
+            self.templates.append({**tpl, "group": self.group})
             self._save()
 
         EmailTextDialog(self, "Nhập mẫu mới", "", {"name": name, "subject": "", "text": ""},
@@ -857,13 +897,16 @@ class EmailAppPro(ctk.CTk):
         for r in to_send:
             tpl = r["tpl"]
             resolve = lambda name, r=r: row_value(r, name)
-            for ph in et.unresolved(tpl["subject"], resolve) + et.unresolved(tpl["text"], resolve):
+            fields = et.missing_values(tpl["subject"], resolve) + et.missing_values(tpl["text"], resolve)
+            for ph in dict.fromkeys(fields):
                 missing.setdefault(ph, 0)
                 missing[ph] += 1
-        if missing and not messagebox.askyesno(
-                "Biến chưa có dữ liệu",
-                "Một số biến trong mẫu không có cột tương ứng trong file Excel, sẽ gửi nguyên dạng {…}:\n"
-                + "\n".join(f"  {ph}: {n} email" for ph, n in missing.items()) + "\n\nVẫn tiếp tục gửi?"):
+        if missing:
+            messagebox.showerror(
+                "Thiếu dữ liệu bắt buộc",
+                "Không thể gửi khi các biến sau thiếu cột hoặc giá trị trong Excel:\n"
+                + "\n".join(f"  {ph}: {n} email" for ph, n in missing.items())
+                + "\n\nHãy bổ sung dữ liệu rồi thử lại.")
             return
 
         if not messagebox.askyesno("Xác nhận", f"Bạn có chắc muốn gửi {len(to_send)} email?"):

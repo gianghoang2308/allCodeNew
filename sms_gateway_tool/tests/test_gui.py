@@ -47,29 +47,29 @@ def load_rows(win, n=3):
 
 def test_tabs_filter_cards(win):
     p = win.template_panel
-    assert p.group == "normal"
-    assert {t["group"] for _, t in p.bodies} == {"normal"} and len(p.bodies) == 5
-    assert p.group_btns["normal"].isChecked() and not p.group_btns["strict"].isChecked()
-    p.group_btns["strict"].click()
-    assert p.group == "strict"
-    assert {t["group"] for _, t in p.bodies} == {"strict"} and len(p.bodies) == 5
-    assert p.group_btns["strict"].isChecked() and not p.group_btns["normal"].isChecked()
+    assert p.group == "notice"
+    assert {t["group"] for _, t in p.bodies} == {"notice"} and len(p.bodies) == 5
+    assert p.group_btns["notice"].isChecked() and not p.group_btns["warning"].isChecked()
+    p.group_btns["warning"].click()
+    assert p.group == "warning"
+    assert {t["group"] for _, t in p.bodies} == {"warning"} and len(p.bodies) == 5
+    assert p.group_btns["warning"].isChecked() and not p.group_btns["notice"].isChecked()
 
 
 def test_random_only_current_tab(win, monkeypatch):
     load_rows(win, 20)
-    win.template_panel.set_group("strict")
-    strict_names = {t["name"] for t in st.DEFAULT_TEMPLATES if t["group"] == "strict"}
+    win.template_panel.set_group("warning")
+    warning_names = {t["name"] for t in st.DEFAULT_TEMPLATES if t["group"] == "warning"}
     rnd = next(b for b in win.template_panel.findChildren(main.QPushButton) if "Random" in b.text())
     rnd.click()
-    assert {r["template"] for r in win.rows} <= strict_names
-    assert all(st.sms_info(r["rendered"])[1] == 1 for r in win.rows)
+    assert {r["template"] for r in win.rows} <= warning_names
+    assert all(r["rendered"] for r in win.rows)
 
 
 def test_card_buttons_use_real_index(win):
-    """Nút Áp dụng trên thẻ ở tab Gay gắt phải gán đúng mẫu (chỉ số trong toàn bộ danh sách)."""
+    """Nút Áp dụng ở tab Cảnh báo phải gán đúng mẫu trong danh sách đầy đủ."""
     load_rows(win, 2)
-    win.template_panel.set_group("strict")
+    win.template_panel.set_group("warning")
     win.table.selectRow(0)
     body, tpl = win.template_panel.bodies[0]
     card = body.parentWidget()
@@ -82,20 +82,34 @@ def test_add_stores_current_group(win, monkeypatch):
     def fake_dialog(parent, title, header, text, on_save, **kw):
         class D:
             def exec(self_inner):
-                on_save("Mau moi gay gat", "Tra no {hoten}")
+                on_save("Mau moi canh bao", "Tra no {hoten}")
         return D()
     monkeypatch.setattr(main, "SmsTextDialog", fake_dialog)
-    win.template_panel.set_group("strict")
+    win.template_panel.set_group("warning")
     win.template_panel.add()
-    t = next(t for t in win.template_panel.templates if t["name"] == "Mau moi gay gat")
-    assert t["group"] == "strict"
-    assert any(x["name"] == "Mau moi gay gat" for x in st.load())   # đã lưu file
-    assert any(t2["name"] == "Mau moi gay gat" for _, t2 in win.template_panel.bodies)
+    t = next(t for t in win.template_panel.templates if t["name"] == "Mau moi canh bao")
+    assert t["group"] == "warning"
+    assert any(x["name"] == "Mau moi canh bao" for x in st.load())   # đã lưu file
+    assert any(t2["name"] == "Mau moi canh bao" for _, t2 in win.template_panel.bodies)
 
 
-def test_no_accent_forced(win):
+def test_no_accent_is_required_for_one_sms(win):
     assert main.SEND_OPTIONS["no_accent"] is True
     assert win.no_accent.isChecked() and not win.no_accent.isEnabled()
+
+
+def test_send_button_requires_valid_selected_sms(win):
+    load_rows(win, 1)
+    row = win.rows[0]
+    row["fields"].update({"han": "1/1", "tongduno": "1000"})
+    row["message"] = "{ten} {hd} {dpd} {han} {min} {dn} {sdt}"
+    main.update_row_check(row)
+    win.render_table()
+    assert win.send_btn.isEnabled()
+    row["message"] = "x" * 161
+    main.update_row_check(row)
+    win.render_table()
+    assert not win.send_btn.isEnabled()
 
 
 def test_import_blocked_while_sending(win, monkeypatch):
@@ -124,20 +138,16 @@ def test_on_sms_result_unticks_delivered_rows(win):
     assert win.table.item(0, 8).text() == "Đã gửi"
 
 
-def test_sms_text_dialog_warns_long_template(win):
+def test_sms_text_dialog_blocks_multiple_segments(win):
     on_save_calls = []
     d = main.SmsTextDialog(win, "t", "", "", lambda n, t: on_save_calls.append((n, t)),
                            resolve=st.sample_value, chips=st.DEFAULT_CHIPS, preview_label="p", name="X")
     d.txt.setPlainText("{hoten} " + "x" * 150)
-    assert "TIN" in d.counter.text()
-    QMessageBox.question = lambda *a, **k: QMessageBox.No
+    assert "2 SMS" in d.counter.text() and "vượt giới hạn 1 SMS" in d.counter.text()
     d._save()
-    assert on_save_calls == []
-    QMessageBox.question = lambda *a, **k: QMessageBox.Yes
-    d._save()
-    assert on_save_calls and on_save_calls[0][0] == "X"
+    assert not on_save_calls
     d.txt.setPlainText("Chao {hoten}")
-    assert "TIN" not in d.counter.text()
+    assert "Hợp lệ" in d.counter.text() and "GSM-7" in d.counter.text()
 
 
 def test_gateway_dialog_ignores_result_after_cancel(win, monkeypatch):

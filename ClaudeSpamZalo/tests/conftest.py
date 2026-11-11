@@ -19,8 +19,10 @@ def isolated(tmp_path, monkeypatch):
     base.mkdir()
     appdata = tmp_path / "appdata"
     monkeypatch.setattr(cfg, "BASE_DIR", base)
-    monkeypatch.setattr(cfg, "PROFILE_DIR", str(base / "zalo_profile"))
-    monkeypatch.setattr(cfg, "ACCOUNTS_FILE", base / "accounts.json")
+    monkeypatch.setattr(cfg, "DATA_DIR", appdata)
+    monkeypatch.setattr(cfg, "LEGACY_DATA_DIR", base)
+    monkeypatch.setattr(cfg, "PROFILE_DIR", str(appdata / "zalo_profile"))
+    monkeypatch.setattr(cfg, "ACCOUNTS_FILE", appdata / "accounts.json")
     monkeypatch.setattr(cfg, "TEMPLATES_FILE", base / "templates.json")
     monkeypatch.setattr(cfg, "LOG_FILE", base / "zalo_sender.log")
     monkeypatch.setattr(cfg, "EXPORT_DIR", base / "File Excel")

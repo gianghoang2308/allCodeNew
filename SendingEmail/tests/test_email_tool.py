@@ -18,7 +18,7 @@ def rows_with(*data, header=("Email", "Họ tên", "Mã hợp đồng", "Số ti
 def test_parse_excel_aliases_and_marks():
     parsed = app.parse_excel_rows(rows_with(
         ["A@X.COM", "An", "H1", 2000000, 5, None, None],
-        ["b@x.com", "Binh", "H2", "1.000", -2, "Nhắc trước hạn", "Đã gửi"],
+        ["b@x.com", "Binh", "H2", "1.000", -2, "Cập nhật hợp đồng", "Đã gửi"],
         ["bad-email", "C", "H3", 1, 0, "Nội dung riêng {hoten}", None],
         [None, None, None, None, None, None, None],
     ), TPLS)
@@ -26,8 +26,8 @@ def test_parse_excel_aliases_and_marks():
     assert len(data) == 3
     a, b, c = data
     assert a["email"] == "a@x.com" and a["sotien"] == "2.000.000" and a["selected"]
-    assert a["tpl"]["name"] == "VPB - Quá hạn 1-10 ngày"
-    assert b["status"] == "Thành công" and not b["selected"] and b["tpl"]["name"] == "Nhắc trước hạn"
+    assert a["tpl"]["name"] == "Thông báo khoản vay"
+    assert b["status"] == "Thành công" and not b["selected"] and b["tpl"]["name"] == "Cập nhật hợp đồng"
     assert c["status"] == "Lỗi Email" and not c["selected"] and c["tpl"]["name"] == app.CUSTOM_NAME
     assert auto == 2
     assert app.eligible_email_rows(data) == [a]
@@ -50,7 +50,7 @@ def test_export_rows():
     data[0]["status"] = "Thành công"
     out = app.export_rows(data)
     assert out[0] == et.EXPORT_HEADER
-    assert out[1][0] == "An" and out[1][-1] == "Đã gửi" and "H1" in out[1][7]
+    assert out[1][0] == "An" and out[1][-1] == "Đã gửi" and "H1" in out[1][8]
 
 
 def test_render_html_escapes_values():
@@ -60,11 +60,48 @@ def test_render_html_escapes_values():
 
 
 def test_template_for_days():
-    assert et.template_for_days(-1, TPLS)["name"] == "VPB - Nhắc trước hạn"
-    assert et.template_for_days(0, TPLS)["name"] == "VPB - Thông báo đến hạn"
-    assert et.template_for_days(45, TPLS)["name"] == "VPB - Quá hạn ảnh hưởng tín dụng"
-    assert et.template_for_days(200, TPLS)["name"] == "VPB - Thông báo cuối"
+    assert et.template_for_days(-1, TPLS)["group"] == "notice"
+    assert et.template_for_days(0, TPLS)["group"] == "notice"
+    assert et.template_for_days(15, TPLS)["group"] == "request"
+    assert et.template_for_days(45, TPLS)["group"] == "warning"
     assert et.template_for_days(None, TPLS) is None
+
+
+def test_email_library_has_15_grouped_templates_with_all_required_fields():
+    assert len(TPLS) == 15
+    assert et.GROUPS == {
+        "notice": "Thông báo",
+        "request": "Đề nghị",
+        "warning": "Cảnh báo",
+    }
+    assert {g: sum(t["group"] == g for t in TPLS) for g in et.GROUPS} == {
+        "notice": 5, "request": 5, "warning": 5,
+    }
+    required = ("ten", "hd", "dpd", "han", "min", "dn", "lh")
+    for template in TPLS:
+        assert template["subject"].strip()
+        assert all("{" + field + "}" in template["text"] for field in required)
+
+
+def test_total_debt_mapping_and_missing_value_detection():
+    rows = rows_with(["a@b.co", "An", "H1", 100, 5, None, None],
+                     header=("Email", "Họ tên", "Mã hợp đồng", "Số tiền", "Số ngày quá hạn",
+                             "Nội dung", "Trạng thái", "Tổng dư nợ"))
+    rows[1].append(1000)
+    data, _, _ = app.parse_excel_rows(rows, TPLS)
+    assert app.row_value(data[0], "dn") == "1.000"
+    assert "{sdt}" in et.missing_values("{sdt} {dn}", lambda name: app.row_value(data[0], name))
+
+
+def test_missing_required_email_data_blocks_send(monkeypatch):
+    row = make_rows(1)[0]
+    shown = []
+    monkeypatch.setattr(smtp_settings, "is_configured", lambda: True)
+    monkeypatch.setattr(app.messagebox, "showerror", lambda *a, **k: shown.append(a))
+    fake = SimpleNamespace(is_running=False, entry_delay=SimpleNamespace(get=lambda: "0"), data_rows=[row])
+    app.EmailAppPro.start_sending(fake)
+    assert shown and "Thiếu dữ liệu bắt buộc" in shown[0][0]
+    assert "{dn}" in shown[0][1] and "{lh}" not in shown[0][1]
 
 
 # ---------------------------------------------------------------- gửi (SMTP giả)
@@ -244,11 +281,16 @@ def test_gui_smoke_withdrawn(monkeypatch, tmp_path):
         w.data_rows = make_rows(3)
         w.update_table()
         assert len(w.tree.get_children()) == 3
+        assert w.template_panel.group == "notice" and len(w.template_panel.bodies) == 5
+        w.template_panel.set_group("warning")
+        assert len(w.template_panel.bodies) == 5
+        assert all(t["group"] == "warning" for _, t in w.template_panel.bodies)
+        w.template_panel.set_group("notice")
         w.tree.selection_set("0")
         w.update()
-        tpl = next(t for t in w.template_panel.templates if t["name"] == "Thông báo cuối")
+        tpl = next(t for t in w.template_panel.templates if t["name"] == "Thông báo khoản vay")
         w.apply_template(tpl)
-        assert w.data_rows[0]["tpl"]["name"] == "Thông báo cuối"
+        assert w.data_rows[0]["tpl"]["name"] == "Thông báo khoản vay"
         assert w.tree.selection() == ("1",)   # chuyển sang khách kế tiếp
         w.search_var.set("k2@")
         assert w.tree.get_children() == ("2",)
@@ -271,7 +313,9 @@ def test_thank_you_templates_removed(monkeypatch, tmp_path):
                              ["Nhắc trước hạn", "Cảm ơn đã thanh toán", "VPB - Xác nhận đã thanh toán"]]),
                  encoding="utf-8")
     monkeypatch.setattr(et, "TEMPLATES_FILE", f)
-    assert [t["name"] for t in et.load()] == ["Nhắc trước hạn"]
+    loaded = et.load()
+    assert len(loaded) == len(et.DEFAULT_TEMPLATES)
+    assert not any(t["name"] in et.LEGACY_DEFAULT_NAMES for t in loaded)
 
 
 def test_format_money_keeps_preformatted_thousands():

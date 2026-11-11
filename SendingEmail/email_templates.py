@@ -10,6 +10,8 @@ import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from email_notice_templates import DEFAULT_EMAIL_TEMPLATES, EMAIL_GROUPS
+
 APP_DATA_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "SpamEmail"
 TEMPLATES_FILE = APP_DATA_DIR / "email_templates.json"
 
@@ -21,32 +23,39 @@ PLACEHOLDER_RE = re.compile(r"\{([^{}\n]+)\}")
 # Trường chuẩn -> các tên cột Excel chấp nhận (viết thường)
 FIELD_ALIASES = {
     "email": ["email", "t24_email", "e-mail", "thư điện tử", "địa chỉ email"],
-    "hoten": ["hoten", "tên khách", "họ tên", "họ tên khách hàng", "họ và tên", "tên khách hàng", "khách hàng", "tên"],
-    "mahd": ["mahd", "thông tin khoản vay", "số khoản vay", "mã hợp đồng", "mã hđ", "số hợp đồng", "hợp đồng"],
+    "hoten": ["hoten", "ten", "tên khách", "họ tên", "họ tên khách hàng", "họ và tên", "tên khách hàng", "khách hàng", "tên"],
+    "mahd": ["mahd", "hd", "thông tin khoản vay", "số khoản vay", "mã hợp đồng", "mã hđ", "số hợp đồng", "hợp đồng"],
     "han": ["han", "hanthanhtoan", "hạn thanh toán", "hạn", "ngày đến hạn", "ngày thanh toán", "hạn tt"],
-    "sotien": ["sotien", "od", "số tiền", "số tiền thanh toán", "số tiền cần thanh toán", "tiền"],
+    "sotien": ["sotien", "min", "od", "số tiền", "số tiền thanh toán", "số tiền thanh toán tối thiểu", "số tiền cần thanh toán", "tiền"],
     "noidung": ["noidung", "nội dung", "ghi chú"],
-    "songay": ["songay", "dpd ld", "dpd_ld", "số ngày quá hạn", "số ngày quá hạ", "so ngay qua han", "dpd", "số ngày"],
+    "songay": ["songay", "dpd", "dpd ld", "dpd_ld", "số ngày quá hạn", "số ngày quá hạ", "so ngay qua han", "số ngày"],
     "sdt": ["sdt", "t24_mobile", "mobile", "sđt", "số điện thoại", "điện thoại", "phone"],
+    "tongduno": ["tongduno", "dn", "tổng tiền quá hạn", "tong tien qua han", "tổng dư nợ", "tong du no", "dư nợ", "du no", "total debt", "outstanding balance"],
+    "makh": ["makh", "mã khách hàng", "ma khach hang", "mã kh", "cif"],
+    "lh": ["lh", "sđt liên hệ", "sdt liên hệ", "sdt lien he", "số điện thoại liên hệ", "số điện thoại người nộp tiền"],
 }
+# SĐT người nộp tiền liên hệ (biến {lh}): mặc định khi file Excel không có cột SĐT liên hệ
+DEFAULT_CONTACT_PHONE = "0964.598.194"
 PLACEHOLDER_LABELS = {"hoten": "Tên khách", "mahd": "Số hợp đồng", "han": "Hạn thanh toán",
-                      "sotien": "Số tiền", "songay": "Số ngày quá hạn", "email": "Email",
-                      "sdt": "Số điện thoại", "noidung": "Nội dung (Excel)"}
+                      "sotien": "Số tiền thanh toán tối thiểu", "songay": "Số ngày quá hạn", "email": "Email",
+                      "sdt": "Số điện thoại", "noidung": "Nội dung (Excel)", "tongduno": "Tổng tiền quá hạn",
+                      "makh": "Mã khách hàng", "lh": "SĐT liên hệ"}
 SAMPLE_VALUES = {"hoten": "Nguyễn Văn A", "mahd": "HD000123", "han": "20/11/2026",
                  "sotien": "2.000.000", "email": "khachhang@example.com", "noidung": "Ghi chú mẫu",
-                 "songay": "15", "sdt": "0901234567"}
+                 "songay": "15", "sdt": "0901234567", "tongduno": "10.000.000",
+                 "makh": "KH000123", "lh": DEFAULT_CONTACT_PHONE}
 # Cột chỉ để quản lý, không thành biến/nút chèn
 IGNORED_COLUMNS = {"stt", "tt", "trạng thái", "trangthai"}
 # Tiêu đề khi ô Nội dung là email riêng (không phải tên mẫu)
 CUSTOM_SUBJECT = "Thông báo thanh toán hợp đồng {mahd}"
 # Thứ tự cột chuẩn khi xuất Excel
-EXPORT_HEADER = ["Họ và tên", "Mã hợp đồng", "Số ngày quá hạn", "Số tiền thanh toán", "Số điện thoại",
+EXPORT_HEADER = ["Họ và tên", "Mã hợp đồng", "Số ngày quá hạn", "Số tiền thanh toán tối thiểu", "Tổng tiền quá hạn", "Số điện thoại",
                  "Email", "Hạn thanh toán", "Nội dung", "Trạng thái"]
 DEFAULT_CHIPS = [(k, v) for k, v in PLACEHOLDER_LABELS.items()]
 
 _SIGN = "\n\nTrân trọng,\nPHÒNG KẾ TOÁN"
 _IGNORE = "\n\nNếu Quý khách đã thanh toán, xin vui lòng bỏ qua thông báo này."
-DEFAULT_TEMPLATES = [
+_LEGACY_DEFAULT_TEMPLATES = [
     {"name": "Nhắc trước hạn",
      "subject": "Thông báo sắp đến hạn thanh toán hợp đồng {mahd}",
      "text": "Kính gửi Quý khách {hoten},\n\n"
@@ -144,6 +153,9 @@ DEFAULT_TEMPLATES = [
 ]
 # Mẫu cảm ơn đã thanh toán đã bỏ: xóa luôn khỏi file mẫu đã lưu của khách khi đọc
 REMOVED_TEMPLATES = {"Cảm ơn đã thanh toán", "VPB - Xác nhận đã thanh toán"}
+LEGACY_DEFAULT_NAMES = {t["name"] for t in _LEGACY_DEFAULT_TEMPLATES} | REMOVED_TEMPLATES
+GROUPS = EMAIL_GROUPS
+DEFAULT_TEMPLATES = [dict(t, html=False) for t in DEFAULT_EMAIL_TEMPLATES]
 
 
 def norm(value) -> str:
@@ -177,18 +189,18 @@ def days_overdue(songay: str, han: str, today: date | None = None) -> int | None
     return None if due is None else ((today or date.today()) - due).days
 
 
+def derive_due(songay: str) -> str:
+    """File không có cột hạn thanh toán: suy ra từ số ngày quá hạn (hôm nay - số ngày), dd/mm/yyyy."""
+    days = days_overdue(songay, "")
+    return "" if days is None else (date.today() - timedelta(days=days)).strftime("%d/%m/%Y")
+
+
 def template_for_days(days: int | None, templates: list[dict]) -> dict | None:
-    """Quy tắc tự chọn mẫu theo số ngày quá hạn; tìm theo tên trong danh sách mẫu hiện tại."""
+    """Tự chọn nhóm mẫu theo số ngày quá hạn."""
     if days is None:
         return None
-    # Ưu tiên mẫu VPB; chưa có (bị xóa / đổi tên) thì dùng mẫu cũ
-    names = (["VPB - Nhắc trước hạn", "Nhắc trước hạn"] if days < 0 else
-             ["VPB - Thông báo đến hạn", "Đến hạn thanh toán"] if days == 0 else
-             ["VPB - Quá hạn 1-10 ngày", "Quá hạn (lần 1)"] if days <= 10 else
-             ["VPB - Cảnh báo quá hạn", "Quá hạn (lần 1)"] if days <= 30 else
-             ["VPB - Quá hạn ảnh hưởng tín dụng", "Quá hạn kéo dài"] if days <= 90 else
-             ["VPB - Thông báo cuối", "Thông báo cuối"])
-    return next((t for t in (find_template(n, templates) for n in names) if t), None)
+    group = "notice" if days <= 10 else "request" if days <= 30 else "warning"
+    return next((t for t in templates if t.get("group") == group), None)
 
 
 def find_template(name: str, templates: list[dict]) -> dict | None:
@@ -242,6 +254,13 @@ def unresolved(text: str, resolve) -> list[str]:
     return [m.group(0) for m in PLACEHOLDER_RE.finditer(legacy_braces(text)) if resolve(m.group(1)) is None]
 
 
+def missing_values(text: str, resolve) -> list[str]:
+    return list(dict.fromkeys(
+        m.group(0) for m in PLACEHOLDER_RE.finditer(legacy_braces(text))
+        if not str(resolve(m.group(1)) or "").strip()
+    ))
+
+
 def text_to_html(text: str) -> str:
     """Nội dung chữ thường -> HTML: dòng trống tách đoạn, xuống dòng giữ nguyên; Times New Roman 12pt."""
     paragraphs = [p for p in re.split(r"\n\s*\n", text.replace("\r\n", "\n").strip()) if p.strip()]
@@ -277,7 +296,7 @@ def _from_legacy(item: dict) -> dict:
 
 
 def _defaults() -> list[dict]:
-    return [dict(t, html=False) for t in DEFAULT_TEMPLATES]
+    return [dict(t) for t in DEFAULT_TEMPLATES]
 
 
 def load() -> list[dict]:
@@ -287,26 +306,24 @@ def load() -> list[dict]:
         return _defaults()
     if not isinstance(data, list):
         return _defaults()
-    templates = []
-    legacy = False
+    custom = []
     for item in data:
         if not isinstance(item, dict) or not isinstance(item.get("name"), str) \
-                or item["name"] in REMOVED_TEMPLATES:
+                or item["name"] in LEGACY_DEFAULT_NAMES or item.get("builtin_id"):
             continue
         if "text" in item:
-            templates.append({"name": item["name"], "subject": str(item.get("subject", "")),
-                              "text": str(item["text"]), "html": bool(item.get("html"))})
+            custom.append({"name": item["name"], "subject": str(item.get("subject", "")),
+                           "text": str(item["text"]), "html": bool(item.get("html")),
+                           "group": item.get("group") if isinstance(item.get("group"), str)
+                           and item["group"] in GROUPS else "notice"})
         elif "body" in item:
-            legacy = True
-            templates.append(_from_legacy(item))
-    if legacy:   # file kiểu cũ: giữ mẫu cũ, bổ sung bộ mẫu thu hồi nợ
-        names = {t["name"] for t in templates}
-        templates += [t for t in _defaults() if t["name"] not in names]
-    return templates or _defaults()
+            custom.append({**_from_legacy(item), "group": "notice"})
+    return _defaults() + custom
 
 
 def save(templates: list[dict]) -> None:
     APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
     tmp = TEMPLATES_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(templates, ensure_ascii=False, indent=2), encoding="utf-8")
+    custom = [{k: v for k, v in t.items() if k != "builtin_id"} for t in templates if not t.get("builtin_id")]
+    tmp.write_text(json.dumps(custom, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, TEMPLATES_FILE)

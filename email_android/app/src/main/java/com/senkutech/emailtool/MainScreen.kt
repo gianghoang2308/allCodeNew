@@ -484,7 +484,7 @@ fun EmailDialog(
     val templates by AppState.templates.collectAsState()
 
     val resolve: (String) -> String? = { n -> customer?.value(n) ?: if (customer == null) Tpl.sampleValue(n) else null }
-    val draft = EmailTemplate(name, subject.text.trim(), body.text.trim(), html)
+    val draft = EmailTemplate(name, subject.text.trim(), body.text.trim(), html, initial.group)
     val previewSubject = Tpl.renderSubject(draft, resolve)
     val previewBody = Tpl.renderPlain(draft, resolve)
 
@@ -642,23 +642,24 @@ private fun TemplatesScreen(onBack: () -> Unit) {
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Text("Khi import, ô Nội dung trống sẽ tự gán mẫu theo số ngày quá hạn:\n" +
-                    "< 0: VPB - Nhắc trước hạn · 0: VPB - Thông báo đến hạn · 1–10: VPB - Quá hạn 1-10 ngày · " +
-                    "11–30: VPB - Cảnh báo quá hạn · 31–90: VPB - Quá hạn ảnh hưởng tín dụng · > 90: VPB - Thông báo cuối\n" +
-                    "(giữ đúng tên mẫu để tự gán hoạt động; xóa mẫu VPB thì dùng mẫu cũ cùng mức)\n" +
+                    "≤ 10 ngày: mẫu Thông báo khoản vay · 11–30: Đề nghị thanh toán · > 30: Cảnh báo khoản vay\n" +
+                    "(giữ đúng tên 3 mẫu này để tự gán hoạt động)\n" +
                     "Email gửi đi dạng HTML chữ Times New Roman 12, dòng trống = sang đoạn mới.", fontSize = 12.sp, color = Color.Gray)
             }
             items(templates.size) { i ->
                 val t = templates[i]
                 val resolve: (String) -> String? = { n -> sample?.value(n) ?: Tpl.sampleValue(n) }
-                Card(Modifier.fillMaxWidth().clickable { editIndex = i }) {
+                Card(Modifier.fillMaxWidth().clickable(enabled = !t.builtin) { editIndex = i }) {
                     Column(Modifier.padding(12.dp)) {
                         Text(t.name, fontWeight = FontWeight.SemiBold)
                         Text(Tpl.renderSubject(t, resolve), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(Tpl.renderPlain(t, resolve), fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, color = Color.DarkGray)
                         Row {
                             Spacer(Modifier.weight(1f))
-                            TextButton(onClick = { editIndex = i }) { Text("Sửa") }
-                            TextButton(onClick = { deleteIndex = i }) { Text("Xóa", color = RED) }
+                            if (!t.builtin) {
+                                TextButton(onClick = { editIndex = i }) { Text("Sửa") }
+                                TextButton(onClick = { deleteIndex = i }) { Text("Xóa", color = RED) }
+                            }
                         }
                     }
                 }

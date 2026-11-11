@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-# Ban dong goi PyInstaller (.exe): du lieu (tai khoan, profile, mau, log) nam canh file .exe
+# Ban dong goi PyInstaller (.exe): mau, log, File Excel nam canh file .exe; tai khoan + profile o APPDATA (xem DATA_DIR)
 FROZEN = getattr(sys, "frozen", False)
 BASE_DIR = Path(sys.executable).parent if FROZEN else Path(__file__).resolve().parent
 # Trinh duyet: chay tu ma nguon -> Chromium cua Playwright (playwright install chromium).
@@ -14,9 +14,14 @@ BUNDLED_BROWSERS = BASE_DIR / "ms-playwright"
 if FROZEN and BUNDLED_BROWSERS.is_dir():
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(BUNDLED_BROWSERS)
 BROWSER_CHANNEL = "msedge" if FROZEN and not BUNDLED_BROWSERS.is_dir() else None
-PROFILE_DIR = str(BASE_DIR / "zalo_profile")   # profile mặc định (tài khoản 1)
+APPDATA_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "ZaloSender"
+# Tài khoản + profile (phiên đăng nhập Zalo) nằm trong APPDATA_DIR: bản chạy mã nguồn và bản .exe dùng chung,
+# build lại (PyInstaller --noconfirm xóa dist\ZaloTool) không mất phiên. Dữ liệu cũ cạnh tool tự chuyển sang khi mở.
+DATA_DIR = APPDATA_DIR
+PROFILE_DIR = str(DATA_DIR / "zalo_profile")   # profile mặc định (tài khoản 1)
 PROFILES_SUBDIR = "zalo_profiles"               # profile của các tài khoản thêm sau
-ACCOUNTS_FILE = BASE_DIR / "accounts.json"     # danh sách tài khoản (tên tab -> thư mục profile)
+ACCOUNTS_FILE = DATA_DIR / "accounts.json"     # danh sách tài khoản (tên tab -> thư mục profile)
+LEGACY_DATA_DIR = BASE_DIR                     # vị trí cũ của accounts.json / zalo_profile / zalo_profiles
 DEFAULT_ACCOUNT_COUNT = 5    # số tài khoản có sẵn khi mở tool (thiếu thì tự thêm ô trống)
 TEMPLATES_FILE = BASE_DIR / "templates.json"   # mẫu nội dung tin nhắn ở cột phải
 UI_SETTINGS_FILE = BASE_DIR / "ui_settings.json"   # tùy chọn giao diện (sáng/tối)
@@ -29,7 +34,6 @@ ZALO_URL = "https://chat.zalo.me"
 # Publishable key được phép đặt trong app (chỉ gọi được 3 hàm RPC bản quyền). KHÔNG dùng secret/service_role key.
 SUPABASE_URL = "https://xwnnwaoauynqszgcmnyz.supabase.co"
 SUPABASE_KEY = "sb_publishable_veYhYiqRwkKCuNrcpoADbA_Xag5qWR0"
-APPDATA_DIR = Path(os.environ.get("APPDATA") or Path.home()) / "ZaloSender"
 LICENSE_FILE = APPDATA_DIR / "license.json"          # key + kết quả verify gần nhất (cache) trên máy này
 LEGACY_LICENSE_FILE = BASE_DIR / "license.json"      # vị trí cũ, tự chuyển sang APPDATA_DIR khi mở tool
 LICENSE_TIMEOUT = 10                       # giây chờ server trả lời

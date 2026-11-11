@@ -26,7 +26,10 @@ object Session {
     private fun rowJson(c: Customer): String = JSONObject()
             .put("id", c.id).put("email", c.email).put("name", c.name).put("case", c.case).put("due", c.due)
             .put("amount", c.amount).put("days", c.days).put("phone", c.phone).put("fields", JSONObject(c.fields))
-            .put("tpl", c.tpl?.let { JSONObject().put("name", it.name).put("subject", it.subject).put("text", it.text).put("html", it.html) })
+            .put("tpl", c.tpl?.let {
+                JSONObject().put("name", it.name).put("subject", it.subject).put("text", it.text)
+                    .put("html", it.html).put("group", it.group).put("builtin", it.builtin)
+            })
             .put("template", c.template).put("selected", c.selected).put("status", c.status).put("detail", c.detail).toString()
 
     /** null nếu không đọc được. Dòng đang "Đang gửi" lúc app bị tắt -> "Chưa xác nhận" (có thể khách đã nhận). */
@@ -40,7 +43,8 @@ object Session {
             val f = r.getJSONObject("fields")
             val fields = f.keys().asSequence().associateWith { f.getString(it) }
             val tpl = r.optJSONObject("tpl")?.let {
-                EmailTemplate(it.getString("name"), it.getString("subject"), it.getString("text"), it.optBoolean("html"))
+                EmailTemplate(it.getString("name"), it.getString("subject"), it.getString("text"), it.optBoolean("html"),
+                    Tpl.groupOf(it.optString("group")), it.optBoolean("builtin"))
             }
             val interrupted = r.getString("status") == Status.SENDING
             AppState.check(Customer(

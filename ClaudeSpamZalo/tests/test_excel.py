@@ -19,8 +19,9 @@ def xlsx(tmp_path):
         "Mã hợp đồng": ["HD1", "HD2", "HD3"],
         "Hạn thanh toán": [datetime(2026, 11, 20), datetime(2026, 11, 1), "05/10/2026"],
         "Số tiền": [2000000, "500.000", 528.97],
+        "Tổng dư nợ": [10000000, 2000000, 1000000],
         "Địa chỉ": ["Hà Nội", "HCM", None],
-        "Nội dung": ["Quá hạn", "", "Tin riêng {hoten} ở {Địa chỉ} {khongco}"],
+        "Nội dung": ["VPB TB", "", "Tin riêng {hoten} ở {Địa chỉ} {khongco}"],
     }).to_excel(path, index=False)
     return path
 
@@ -34,6 +35,8 @@ def test_load_formats_fields(xlsx):
     assert s.field(0, "sotien") == "2.000.000"
     assert s.field(1, "sotien") == "500.000"   # ô chữ đã định dạng: giữ nguyên (trước đây thành "500")
     assert s.field(2, "sotien") == "529"
+    assert s.field(0, "tongduno") == "10.000.000"
+    assert s.value(0, "dn") == "10.000.000"
     assert s.status(0) == cfg.STATUS_PENDING
     assert s.value(0, "Địa chỉ") == "Hà Nội"
     assert s.value(2, "Địa chỉ") == ""
@@ -44,7 +47,7 @@ def test_render_and_unresolved(xlsx):
     s = ContactStore()
     s.load(str(xlsx))
     assert s.render_message(2) == "Tin riêng Lê C ở  {khongco}"
-    assert s.unresolved(2) == ["{khongco}"]
+    assert s.unresolved(2) == ["{Địa chỉ}", "{khongco}"]
     chips = dict(s.placeholder_chips())
     assert "hoten" in chips and "Địa chỉ" in chips and "STT" not in chips
 
@@ -54,9 +57,9 @@ def test_auto_assign(xlsx):
     s.load(str(xlsx))
     tpls = templates.load()
     n = s.auto_assign(tpls)
-    # dòng 0 ghi tên mẫu "Quá hạn" -> nội dung mẫu; dòng 1 trống -> theo ngày quá hạn; dòng 2 chữ riêng giữ nguyên
+    # dòng 0 ghi tên mẫu "VPB TB" -> nội dung mẫu; dòng 1 trống -> theo tuổi nợ; dòng 2 chữ riêng giữ nguyên
     assert n == 2
-    assert s.message(0) == next(t["text"] for t in tpls if t["name"] == "Quá hạn")
+    assert s.message(0) == next(t["text"] for t in tpls if t["name"] == "VPB TB")
     assert s.message(1) != ""
     assert s.message(2).startswith("Tin riêng")
 
@@ -121,6 +124,6 @@ def test_small_helpers():
     assert days_overdue("", "46000", today=date(1899, 12, 30)) == -46000
     assert days_overdue("", "") is None
     tpls = templates.load()
-    assert template_for_days(-3, tpls)["name"] == "VPB - Nhắc trước hạn"
-    assert template_for_days(45, tpls)["name"] == "VPB - Quá hạn ảnh hưởng tín dụng"
+    assert template_for_days(-3, tpls)["group"] == "notice"
+    assert template_for_days(45, tpls)["group"] == "warning"
     assert template_for_days(None, tpls) is None

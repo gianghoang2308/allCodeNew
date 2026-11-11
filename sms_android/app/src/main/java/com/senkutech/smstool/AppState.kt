@@ -66,6 +66,7 @@ data class Customer(
 ) {
     /** Giá trị biến {name}; null nếu file không có cột tương ứng. */
     fun value(name: String): String? = fields[Tpl.fieldFor(name) ?: Tpl.norm(name)]
+        ?: if (Tpl.fieldFor(name) == "lh") Tpl.DEFAULT_CONTACT_PHONE else null
 }
 
 object AppState {
@@ -77,6 +78,7 @@ object AppState {
     val templates = MutableStateFlow<List<Template>>(emptyList())
     /** Tab mẫu đang mở ("normal" / "strict"): random chỉ lấy mẫu trong tab này, thêm mẫu thì vào nhóm này. */
     val currentGroup = MutableStateFlow(Tpl.DEFAULT_GROUP)
+    val noAccent = MutableStateFlow(false)
     val sending = MutableStateFlow(false)
     val progress = MutableStateFlow(0 to 0)            // (đã xử lý, tổng)
     val finishedSummary = MutableStateFlow<String?>(null)
@@ -89,6 +91,7 @@ object AppState {
     fun init(context: Context) {
         if (::ctx.isInitialized) return
         ctx = context.applicationContext
+        noAccent.value = true
         templates.value = loadTemplates()
         // Đọc danh sách đã lưu ở luồng nền (file lớn không làm đơ lúc mở app), xong mới bắt đầu theo dõi để lưu
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -150,6 +153,12 @@ object AppState {
         get() = prefs.getInt("sim", -1)
         set(v) = prefs.edit().putInt("sim", v).apply()
 
+    fun setNoAccent(value: Boolean) {
+        noAccent.value = true
+        prefs.edit().putBoolean("no_accent", true).apply()
+        rows.update { it.map(::check) }
+    }
+
     // ---------------- Excel ----------------
 
     data class ImportResult(val count: Int, val auto: Int, val empty: Int, val invalid: Int)
@@ -162,7 +171,7 @@ object AppState {
         fun find(field: String) = headers.indexOfFirst { it.isNotEmpty() && it in Tpl.FIELD_ALIASES.getValue(field) }.takeIf { it >= 0 }
 
         val canon = linkedMapOf<String, Int>()
-        for (f in listOf("sdt", "hoten", "mahd", "han", "sotien", "songay", "email")) find(f)?.let { canon[f] = it }
+        for (f in listOf("sdt", "hoten", "mahd", "han", "sotien", "songay", "email", "tongduno", "makh", "lh")) find(f)?.let { canon[f] = it }
         val msgCol = find("noidung")
         val statusCol = headers.indexOfFirst { it == "trạng thái" || it == "trang thai" }.takeIf { it >= 0 }
         val missing = listOfNotNull(
@@ -176,7 +185,7 @@ object AppState {
         val skip = canon.values.toMutableSet()
         msgCol?.let { skip.add(it) }
         headers.forEachIndexed { i, h -> if (h in Tpl.IGNORED_COLUMNS) skip.add(i) }
-        val newChips = Tpl.PLACEHOLDER_LABELS.filterKeys { it in canon }.toList() +
+        val newChips = Tpl.PLACEHOLDER_LABELS.filterKeys { it in canon || it == "lh" || (it == "han" && "songay" in canon) }.toList() +
             originals.indices.filter { headers[it].isNotEmpty() && it !in skip }.map { originals[it] to originals[it] }
 
         val tpls = templates.value
@@ -187,7 +196,12 @@ object AppState {
             val fields = HashMap<String, String>()
             headers.forEachIndexed { i, h -> if (h.isNotEmpty() && i !in skip) fields[h] = cell(i) }
             for ((k, i) in canon) fields[k] = cell(i)
+            if (listOf("hoten", "mahd", "sdt").all { fields[it].isNullOrBlank() }) continue
+            if (fields["lh"].isNullOrEmpty()) fields["lh"] = Tpl.DEFAULT_CONTACT_PHONE
+            if ("han" !in canon && "songay" in canon) fields["han"] = Tpl.deriveDue(fields["songay"])
             fields["sotien"]?.let { fields["sotien"] = Tpl.formatMoney(it) }
+            fields["tongduno"]?.let { fields["tongduno"] = Tpl.formatMoney(it) }
+            if ("sotien" in fields && fields["sotien"].isNullOrEmpty()) fields["sotien"] = "0"
             var phone = fields["sdt"].orEmpty()
             if (phone.length == 9 && phone.all { it.isDigit() }) phone = "0$phone"   // Excel bỏ mất số 0 đầu
             fields["sdt"] = phone
@@ -222,8 +236,7 @@ object AppState {
             result.count { it.message.isEmpty() }, result.count { it.error.isNotEmpty() })
     }
 
-    /** Luôn gửi không dấu (160 ký tự/tin); tên dài làm tin vượt 1 tin thì rút gọn tên (giống tool máy tính). */
-    fun render(c: Customer, text: String = c.message): String = Tpl.renderMessage(text, c::value)
+    fun render(c: Customer, text: String = c.message): String = Tpl.renderMessage(text, c::value, noAccent = true)
 
     /** Tính lại nội dung gửi + lỗi của 1 dòng. */
     fun check(c: Customer): Customer {
@@ -236,6 +249,10 @@ object AppState {
         if (rendered.isEmpty()) problems += "Chưa có nội dung (gán mẫu)"
         val missing = Tpl.unresolved(c.message, c::value)
         if (missing.isNotEmpty()) problems += "Không có cột: " + missing.joinToString(", ")
+        val empty = Tpl.missingValues(c.message, c::value).filterNot { it in missing }
+        if (empty.isNotEmpty()) problems += "Thiếu dữ liệu: " + empty.joinToString(", ")
+        val info = Tpl.smsInfo(rendered)
+        if (info.parts > 1) problems += "Vượt giới hạn 1 SMS (${info.length} ký tự)"
         return c.copy(rendered = rendered, error = problems.joinToString("; "))
     }
 
@@ -257,8 +274,9 @@ object AppState {
     }
 
     fun exportRows(): Pair<List<String>, List<List<String>>> =
-        Tpl.EXPORT_HEADERS to rows.value.map { r ->
-            listOf(r.name, r.case, r.days, r.amount, r.phone, r.email, r.due, r.rendered, Status.label(r.status))
+        Tpl.EXPORT_HEADERS to rows.value.mapIndexed { i, r ->
+            listOf((i + 1).toString(), r.case, r.fields["makh"].orEmpty(), r.name, r.fields["tongduno"].orEmpty(), r.days,
+                r.amount, r.phone, r.email, Status.label(r.status))
         }
 
     // ---------------- Mẫu tin ----------------
@@ -277,6 +295,7 @@ object AppState {
     fun putTemplate(index: Int?, t: Template): Boolean {
         val list = templates.value.toMutableList()
         val i = index?.takeIf { it in list.indices }
+        if (i != null && list[i].builtin) return false
         if (list.withIndex().any { (j, x) -> j != i && Tpl.norm(x.name) == Tpl.norm(t.name) }) return false
         if (i == null) list.add(t) else list[i] = t
         saveTemplates(list)
@@ -286,7 +305,7 @@ object AppState {
     fun saveTemplates(list: List<Template>) {
         templates.value = list
         val arr = JSONArray()
-        list.forEach { arr.put(JSONObject().put("name", it.name).put("text", it.text).put("group", it.group)) }
+        list.filterNot { it.builtin }.forEach { arr.put(JSONObject().put("name", it.name).put("text", it.text).put("group", it.group)) }
         val tmp = File(templatesFile.path + ".tmp")
         tmp.writeText(arr.toString(2))
         tmp.renameTo(templatesFile)
