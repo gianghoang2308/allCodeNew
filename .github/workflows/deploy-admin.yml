@@ -51,6 +51,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # khong de GITHUB_TOKEN de len token deploy khi goi github.com
 
       - name: Day Admin/ sang repo Admin
         env:
@@ -58,6 +60,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          TOKEN=$(printf '%s' "$TOKEN" | tr -d '[:space:]')   # secret dan tu clipboard co the dinh xuong dong
           if [ -z "$TOKEN" ]; then echo "::error::Thieu secret ADMIN_DEPLOY_TOKEN"; exit 1; fi
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
