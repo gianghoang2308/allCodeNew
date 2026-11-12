@@ -1,0 +1,77 @@
+# Tu dong deploy Admin: moi lan push len main cua allCodeNew co sua trong Admin/
+#   -> test backend + build thu frontend -> day noi dung Admin/ sang repo gianghoang2308/Admin (nhanh main)
+#   -> hostless tu build lai tu repo Admin.
+# Can secret ADMIN_DEPLOY_TOKEN (fine-grained token, repo Admin, quyen Contents: Read and write).
+# Database KHONG bi dong toi: migration Supabase van chay tay.
+name: Deploy Admin
+
+on:
+  push:
+    branches: [main]
+    paths: ["Admin/**"]
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-admin
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # giong Dockerfile
+          cache: pip
+          cache-dependency-path: Admin/backend/requirements.txt
+      - name: Test backend
+        working-directory: Admin/backend
+        run: |
+          pip install -r requirements.txt pytest==9.2.0 httpx==0.28.1
+          python -m pytest -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"       # giong Dockerfile
+          cache: npm
+          cache-dependency-path: Admin/frontend/package-lock.json
+      - name: Build thu frontend
+        working-directory: Admin/frontend
+        run: |
+          npm ci
+          npm run build
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Day Admin/ sang repo Admin
+        env:
+          TOKEN: ${{ secrets.ADMIN_DEPLOY_TOKEN }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TOKEN" ]; then echo "::error::Thieu secret ADMIN_DEPLOY_TOKEN"; exit 1; fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          url="https://x-access-token:${TOKEN}@github.com/gianghoang2308/Admin.git"
+
+          git fetch --quiet "$url" main
+          parent=$(git rev-parse FETCH_HEAD)
+          tree=$(git rev-parse HEAD:Admin)
+          if [ "$tree" = "$(git rev-parse FETCH_HEAD^{tree})" ]; then
+            echo "Repo Admin da giong het Admin/ - khong co gi de deploy."
+            exit 0
+          fi
+          git diff --stat FETCH_HEAD "$tree"
+          msg="Admin: deploy tu allCodeNew ${SHA::7}"$'\n\n'"$(git log -1 --format=%s)"
+          commit=$(git commit-tree "$tree" -p "$parent" -m "$msg")
+          git push "$url" "$commit:refs/heads/main"
+          echo "Da push $commit len gianghoang2308/Admin main"
