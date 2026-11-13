@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
@@ -17,11 +18,23 @@ from ..security import (check_new_password, create_token, get_current_admin, has
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-FORGOT_MESSAGE = ("Nếu tên đăng nhập và email khớp với một tài khoản Admin đang hoạt động, chúng tôi đã gửi liên kết đặt lại mật khẩu. "
+FORGOT_MESSAGE = ("Nếu tài khoản Admin tồn tại và có email nhận thư, chúng tôi đã gửi liên kết đặt lại mật khẩu tới email đó. "
                   f"Liên kết có hiệu lực trong {config.RESET_TOKEN_MINUTES} phút — hãy kiểm tra cả hộp thư Spam.")
 RESETS_PER_HOUR = 3        # toi da 3 email dat lai / gio / admin (luu trong DB)
 RESEND_COOLDOWN = 60       # giay giua 2 email cho cung 1 admin
 _DUMMY_HASH = hash_password("dummy-password-for-timing-1")
+
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _reset_recipient(admin: Admin) -> str | None:
+    """Email nhan link dat lai: email khoi phuc; chua cai ma ten dang nhap la email thi dung ten dang nhap."""
+    if admin.email:
+        return admin.email.lower()
+    if _EMAIL_RE.match(admin.username):
+        return admin.username.lower()
+    return None
 
 
 def _now() -> datetime:
@@ -106,12 +119,18 @@ def forgot_password(body: ForgotPasswordIn, request: Request, background: Backgr
     """Luon tra ve cung 1 thong bao: khong tiet lo email co ton tai hay khong."""
     ip = client_ip(request)
     forgot_ip_limiter.check(ip, "Bạn đã gửi quá nhiều yêu cầu")
-    if not forgot_email_limiter.hit(body.email):
+    ident = body.username.strip()
+    if not forgot_email_limiter.hit(ident.lower()):
         return MessageOut(message=FORGOT_MESSAGE)
 
-    admin = db.scalar(select(Admin).where(Admin.username == body.username.strip(),
-                                          func.lower(Admin.email) == body.email, Admin.is_active))
-    if admin is not None:
+    # Tim theo ten dang nhap truoc; khong thay thi tim theo email khoi phuc
+    admin = db.scalar(select(Admin).where(Admin.username == ident, Admin.is_active))
+    if admin is None and _EMAIL_RE.match(ident):
+        admin = db.scalar(select(Admin).where(func.lower(Admin.email) == ident.lower(), Admin.is_active))
+    to = _reset_recipient(admin) if admin is not None else None
+    if to is not None and body.email is not None and body.email != to:
+        to = None   # gui kem email nhung khong khop -> im lang nhu khong tim thay
+    if to is not None:
         now = _now()
         recent = db.scalars(select(AdminPasswordReset.created_at)
                             .where(AdminPasswordReset.admin_id == admin.id,
@@ -127,7 +146,7 @@ def forgot_password(body: ForgotPasswordIn, request: Request, background: Backgr
             db.commit()
             # Token nam trong fragment (#) -> khong bi gui len server/log khi mo link
             link = f"{config.FRONTEND_URL}/#reset-password={token}"
-            background.add_task(mailer.send_password_reset, admin.email, admin.full_name or admin.username, link)
+            background.add_task(mailer.send_password_reset, to,admin.full_name or admin.username, link)
     return MessageOut(message=FORGOT_MESSAGE)
 
 

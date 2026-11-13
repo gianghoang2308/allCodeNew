@@ -125,6 +125,33 @@ def test_forgot_password_cooldown(client, auth, mails):
 def test_forgot_password_unknown_is_silent(client, mails):
     r = client.post("/api/auth/forgot-password", json={"username": "admin", "email": "x@y.zz"})
     assert r.status_code == 200 and mails == []
+    # admin khong co email khoi phuc va ten dang nhap khong phai email -> khong gui
+    assert client.post("/api/auth/forgot-password", json={"username": "admin"}).status_code == 200 and mails == []
+    assert client.post("/api/auth/forgot-password", json={"username": "nobody@x.vn"}).status_code == 200 and mails == []
+
+
+def test_forgot_password_username_is_email(client, auth, mails):
+    """Ten dang nhap la email, chua cai email khoi phuc -> chi nhap ten dang nhap van nhan thu."""
+    r = client.post("/api/admins", headers=auth, json={"username": "Giang@Congty.vn", "password": "Strong!Pass123"})
+    assert r.status_code == 201, r.text
+    assert client.post("/api/auth/forgot-password", json={"username": "Giang@Congty.vn"}).status_code == 200
+    assert len(mails) == 1 and mails[0][0] == "giang@congty.vn"
+    token = mails[0][2].split("=", 1)[1]
+    body = {"token": token, "new_password": "Reset!Pass123", "confirm_password": "Reset!Pass123"}
+    assert client.post("/api/auth/reset-password", json=body).status_code == 200
+    login(client, "Giang@Congty.vn", "Reset!Pass123")
+
+
+def test_forgot_password_by_username_only_uses_recovery_email(client, auth, mails):
+    client.post("/api/auth/me/email", headers=auth, json={"email": "boss@b.cc", "current_password": ADMIN_PW})
+    assert client.post("/api/auth/forgot-password", json={"username": "admin"}).status_code == 200
+    assert [m[0] for m in mails] == ["boss@b.cc"]
+
+
+def test_forgot_password_by_recovery_email(client, auth, mails):
+    client.post("/api/auth/me/email", headers=auth, json={"email": "boss@b.cc", "current_password": ADMIN_PW})
+    assert client.post("/api/auth/forgot-password", json={"username": "Boss@B.cc"}).status_code == 200
+    assert [m[0] for m in mails] == ["boss@b.cc"]
 
 
 def test_reset_token_expired(client, auth, mails):
