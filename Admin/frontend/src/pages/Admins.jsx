@@ -122,7 +122,7 @@ function EditModal({ admin, onClose, onSaved }) {
   const submit = async (e) => {
     e.preventDefault()
     try {
-      await api.patch(`/api/admins/${admin.id}`, { full_name: form.full_name || null, email: form.email.trim() || null })
+      await api.patch(`/api/admins/${admin.id}`, { full_name: form.full_name || null, email: form.email.trim() })
       onSaved()
     } catch (err) {
       setError(err.message)
@@ -132,8 +132,8 @@ function EditModal({ admin, onClose, onSaved }) {
     <Modal title={`Sửa admin ${admin.username}`} onClose={onClose}>
       <form onSubmit={submit}>
         <label>Họ tên<input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label>
-        <label>Email khôi phục (dùng cho “Quên mật khẩu?”)
-          <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+        <label>Email khôi phục (bắt buộc, dùng cho “Quên mật khẩu?”)
+          <input type="email" value={form.email} required onChange={(e) => setForm({ ...form, email: e.target.value })} />
         </label>
         {error && <div className="error">{error}</div>}
         <div className="row end">

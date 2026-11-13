@@ -72,10 +72,10 @@ function RecoveryEmail({ me, onUpdated }) {
     e.preventDefault()
     setBusy(true)
     try {
-      const admin = await api.post('/api/auth/me/email', { email: email.trim() || null, current_password: password })
+      const admin = await api.post('/api/auth/me/email', { email: email.trim(), current_password: password })
       onUpdated(admin)
       setPassword('')
-      setMsg({ ok: admin.email ? `Đã lưu email khôi phục: ${admin.email}` : 'Đã bỏ email khôi phục' })
+      setMsg({ ok: `Đã lưu email khôi phục: ${admin.email}` })
     } catch (err) {
       setMsg({ error: err.message })
     } finally {
@@ -89,7 +89,7 @@ function RecoveryEmail({ me, onUpdated }) {
       <p className="muted small">Dùng cho chức năng “Quên mật khẩu?” ở màn hình đăng nhập.</p>
       {!me.email && <div className="warn-box">Bạn chưa có email khôi phục — nếu quên mật khẩu sẽ phải nhờ Super Admin đặt lại.</div>}
       <label>Email
-        <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ban@congty.com" />
+        <input type="email" value={email} required onChange={(e) => setEmail(e.target.value)} placeholder="ban@congty.com" />
       </label>
       <label>Mật khẩu hiện tại (để xác nhận)
         <PasswordInput value={password} required onChange={(e) => setPassword(e.target.value)} />

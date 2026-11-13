@@ -405,6 +405,11 @@ def test_admins_permissions(client, auth):
     assert client.post("/api/admins", headers=auth, json={"username": "weak", "password": "weakweak", "email": "weak@x.vn"}).status_code == 400
     # thieu email -> khong tao duoc
     assert client.post("/api/admins", headers=auth, json={"username": "noemail", "password": "Kiwi12345z"}).status_code == 422
+    # khong cho xoa trong email khoi phuc (Super Admin sua / admin tu doi), nhung doi sang email khac thi duoc
+    sid = r.json()["id"]
+    assert client.patch(f"/api/admins/{sid}", headers=auth, json={"email": None}).status_code == 400
+    assert client.patch(f"/api/admins/{sid}", headers=auth, json={"email": "new@x.vn"}).json()["email"] == "new@x.vn"
+    assert client.post("/api/auth/me/email", headers=auth, json={"email": None, "current_password": ADMIN_PW}).status_code == 422
     staff = login(client, "staff", "Kiwi12345x")
     assert client.get("/api/admins", headers=staff).status_code == 403
     with SessionLocal() as db:

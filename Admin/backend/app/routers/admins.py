@@ -65,6 +65,8 @@ def update_admin(admin_id: int, body: AdminUpdate, db: Session = Depends(get_db)
     if "full_name" in fields:
         admin.full_name = body.full_name
     if "email" in fields:
+        if body.email is None:
+            raise HTTPException(400, "Email khôi phục là bắt buộc (dùng cho Quên mật khẩu) — chỉ có thể đổi sang email khác")
         admin.email = body.email
     if body.is_superadmin is not None:
         admin.is_superadmin = body.is_superadmin

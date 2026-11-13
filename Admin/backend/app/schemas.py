@@ -78,7 +78,7 @@ class ResetPasswordIn(ResetTokenIn):
 
 
 class MyEmailIn(BaseModel):
-    email: Email | None = None   # None = bo email khoi phuc
+    email: Email   # bat buoc: khong cho bo trong email khoi phuc (chi doi sang email khac)
     current_password: Password
 
 
