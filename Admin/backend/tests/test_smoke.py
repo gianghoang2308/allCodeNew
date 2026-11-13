@@ -54,7 +54,7 @@ def test_login_validation(client):
 
 
 def test_login_inactive_admin(client, auth):
-    r = client.post("/api/admins", headers=auth, json={"username": "bob", "password": "Kiwi12345y"})
+    r = client.post("/api/admins", headers=auth, json={"username": "bob", "password": "Kiwi12345y", "email": "bob@x.vn"})
     assert r.status_code == 201
     client.patch(f"/api/admins/{r.json()['id']}", headers=auth, json={"is_active": False})
     assert client.post("/api/auth/login", json={"username": "bob", "password": "Kiwi12345y"}).status_code == 403
@@ -125,33 +125,6 @@ def test_forgot_password_cooldown(client, auth, mails):
 def test_forgot_password_unknown_is_silent(client, mails):
     r = client.post("/api/auth/forgot-password", json={"username": "admin", "email": "x@y.zz"})
     assert r.status_code == 200 and mails == []
-    # admin khong co email khoi phuc va ten dang nhap khong phai email -> khong gui
-    assert client.post("/api/auth/forgot-password", json={"username": "admin"}).status_code == 200 and mails == []
-    assert client.post("/api/auth/forgot-password", json={"username": "nobody@x.vn"}).status_code == 200 and mails == []
-
-
-def test_forgot_password_username_is_email(client, auth, mails):
-    """Ten dang nhap la email, chua cai email khoi phuc -> chi nhap ten dang nhap van nhan thu."""
-    r = client.post("/api/admins", headers=auth, json={"username": "Giang@Congty.vn", "password": "Strong!Pass123"})
-    assert r.status_code == 201, r.text
-    assert client.post("/api/auth/forgot-password", json={"username": "Giang@Congty.vn"}).status_code == 200
-    assert len(mails) == 1 and mails[0][0] == "giang@congty.vn"
-    token = mails[0][2].split("=", 1)[1]
-    body = {"token": token, "new_password": "Reset!Pass123", "confirm_password": "Reset!Pass123"}
-    assert client.post("/api/auth/reset-password", json=body).status_code == 200
-    login(client, "Giang@Congty.vn", "Reset!Pass123")
-
-
-def test_forgot_password_by_username_only_uses_recovery_email(client, auth, mails):
-    client.post("/api/auth/me/email", headers=auth, json={"email": "boss@b.cc", "current_password": ADMIN_PW})
-    assert client.post("/api/auth/forgot-password", json={"username": "admin"}).status_code == 200
-    assert [m[0] for m in mails] == ["boss@b.cc"]
-
-
-def test_forgot_password_by_recovery_email(client, auth, mails):
-    client.post("/api/auth/me/email", headers=auth, json={"email": "boss@b.cc", "current_password": ADMIN_PW})
-    assert client.post("/api/auth/forgot-password", json={"username": "Boss@B.cc"}).status_code == 200
-    assert [m[0] for m in mails] == ["boss@b.cc"]
 
 
 def test_reset_token_expired(client, auth, mails):
@@ -339,7 +312,7 @@ def _add_device(license_id, machine_id="machine-0001", bind=False):
 
 
 def _staff(client, auth):
-    client.post("/api/admins", headers=auth, json={"username": "staff", "password": "Kiwi12345x"})
+    client.post("/api/admins", headers=auth, json={"username": "staff", "password": "Kiwi12345x", "email": "staff@x.vn"})
     return login(client, "staff", "Kiwi12345x")
 
 
@@ -426,10 +399,12 @@ def test_users_crud(client, auth):
 
 
 def test_admins_permissions(client, auth):
-    r = client.post("/api/admins", headers=auth, json={"username": "staff", "password": "Kiwi12345x"})
+    r = client.post("/api/admins", headers=auth, json={"username": "staff", "password": "Kiwi12345x", "email": "staff@x.vn"})
     assert r.status_code == 201
-    assert client.post("/api/admins", headers=auth, json={"username": "staff", "password": "Kiwi12345x"}).status_code == 409
-    assert client.post("/api/admins", headers=auth, json={"username": "weak", "password": "weakweak"}).status_code == 400
+    assert client.post("/api/admins", headers=auth, json={"username": "staff", "password": "Kiwi12345x", "email": "staff2@x.vn"}).status_code == 409
+    assert client.post("/api/admins", headers=auth, json={"username": "weak", "password": "weakweak", "email": "weak@x.vn"}).status_code == 400
+    # thieu email -> khong tao duoc
+    assert client.post("/api/admins", headers=auth, json={"username": "noemail", "password": "Kiwi12345z"}).status_code == 422
     staff = login(client, "staff", "Kiwi12345x")
     assert client.get("/api/admins", headers=staff).status_code == 403
     with SessionLocal() as db:

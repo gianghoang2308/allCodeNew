@@ -41,10 +41,9 @@ class TokenOut(BaseModel):
 
 
 class AdminCreate(BaseModel):
-    # Cho phep ten dang nhap dang email -> dung luon lam email khoi phuc khi chua cai rieng
-    username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.+@-]+$")
+    username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
     password: Password   # chinh sach mat khau kiem tra trong security.check_new_password
-    email: Email | None = None
+    email: Email   # bat buoc: dung cho "Quen mat khau" (ten dang nhap + email)
     full_name: str | None = Field(default=None, max_length=128)
     is_superadmin: bool = False
 
@@ -65,9 +64,8 @@ class ChangePasswordIn(BaseModel):
 
 
 class ForgotPasswordIn(BaseModel):
-    # Ten dang nhap HOAC email khoi phuc. Thu gui toi email khoi phuc; chua cai thi gui toi ten dang nhap (neu la email)
-    username: str = Field(min_length=1, max_length=255)
-    email: Email | None = None   # tuy chon; neu gui kem thi phai khop email nhan thu
+    username: str = Field(min_length=1, max_length=64)
+    email: Email
 
 
 class ResetTokenIn(BaseModel):

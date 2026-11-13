@@ -21,7 +21,7 @@ export default function Admins({ me }) {
     setError('')
     if (!passwordValid(form.password, form.username)) return setError('Mật khẩu chưa đáp ứng yêu cầu bảo mật')
     try {
-      await api.post('/api/admins', { ...form, email: form.email.trim() || null, full_name: form.full_name || null })
+      await api.post('/api/admins', { ...form, email: form.email.trim(), full_name: form.full_name || null })
       setForm(EMPTY)
       load()
     } catch (err) {
@@ -52,8 +52,8 @@ export default function Admins({ me }) {
           <label>Mật khẩu
             <PasswordInput value={form.password} required onChange={(e) => setForm({ ...form, password: e.target.value })} />
           </label>
-          <label>Email khôi phục
-            <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          <label>Email khôi phục (bắt buộc)
+            <input type="email" value={form.email} required placeholder="dùng khi quên mật khẩu" onChange={(e) => setForm({ ...form, email: e.target.value })} />
           </label>
           <label>Họ tên
             <input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />

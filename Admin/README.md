@@ -47,7 +47,7 @@ Key dạng `XXXX-XXXX-XXXX-XXXX` (16 ký tự lấy từ UUID4), lưu ở bảng
 - Chỉ lưu `password_hash` (bcrypt). Không lưu mật khẩu gốc hay bản mã hóa giải ngược được — không ai xem lại được mật khẩu.
 - Quy tắc: 8–72 ký tự, có chữ và số, không chứa tên đăng nhập, không có khoảng trắng đầu/cuối.
 - **Đổi mật khẩu** (menu *Đổi mật khẩu*): cần mật khẩu hiện tại; các phiên đăng nhập khác bị đăng xuất. Cũng tại đây cài **Email khôi phục**.
-- **Quên mật khẩu** (màn hình đăng nhập): chỉ cần nhập tên đăng nhập (hoặc email khôi phục) → thư gửi tới email khôi phục; nếu chưa cài mà tên đăng nhập là email thì gửi tới chính tên đăng nhập. Nhận link `FRONTEND_URL/#reset-password=<token>`, hiệu lực 15 phút, dùng 1 lần. DB chỉ lưu SHA-256 của token (`admin_password_resets`).
+- **Quên mật khẩu** (màn hình đăng nhập): nhập tên đăng nhập + email khôi phục (phải khớp cả hai) → nhận link `FRONTEND_URL/#reset-password=<token>`, hiệu lực 15 phút, dùng 1 lần. DB chỉ lưu SHA-256 của token (`admin_password_resets`).
 - Mỗi lần đổi/đặt lại mật khẩu, `admins.token_version` tăng → mọi JWT cũ của admin đó mất hiệu lực.
 - Chống spam: đăng nhập sai 10 lần/15 phút; quên MK 5 lần/15 phút/IP, 3 email/giờ/tài khoản, cách nhau ≥ 60 giây.
 
