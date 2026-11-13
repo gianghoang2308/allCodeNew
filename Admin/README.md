@@ -30,7 +30,7 @@ Sửa trong `backend/app/config.py` → `PLANS`.
 - Tool Zalo vẫn gọi `activate_license` / `verify_license` / `deactivate_device` như cũ (chỉ nhận key Zalo).
 - Tool SMS / Email gọi `activate_product_license(p_product, ...)` / `verify_product_license(p_product, ...)`;
   `deactivate_device` không nhả slot key SMS/Email.
-- Gỡ gắn máy key SMS/Email (vd khách cài lại Windows): **chỉ Super Admin** (nút ✕ cạnh máy / *Gỡ gắn máy*).
+- Gỡ gắn máy key SMS/Email (vd khách cài lại Windows): Admin và Super Admin đều làm được (nút ✕ cạnh máy / *Gỡ gắn máy*).
 - Migration: `supabase/migrations/20261101100000_license_products.sql`; chạy thử không lưu: `supabase/test_products_dryrun.py`.
 - Key SMS điện thoại: `supabase/migrations/20261107090000_sms_mobile_product.sql`; chạy thử không lưu: `supabase/test_sms_mobile_dryrun.py`.
 - Key Email điện thoại: `supabase/migrations/20261107120000_email_mobile_product.sql`; chạy thử không lưu: `supabase/test_email_mobile_dryrun.py`.
@@ -40,7 +40,7 @@ Key dạng `XXXX-XXXX-XXXX-XXXX` (16 ký tự lấy từ UUID4), lưu ở bảng
 ## Phân quyền
 
 - **Super Admin**: tạo/quản lý key + tạo/khóa/xóa admin. Tài khoản `admin` tự tạo lần chạy đầu với mật khẩu `DEFAULT_ADMIN_PASSWORD`.
-- **Admin**: chỉ tạo/quản lý key.
+- **Admin**: chỉ tạo/quản lý key (kể cả gỡ máy key SMS/Email).
 
 ## Mật khẩu admin
 

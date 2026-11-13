@@ -94,7 +94,7 @@ export default function Licenses({ me, userFilter, clearUserFilter }) {
       <div className="header">
         <div className="muted">
           {isSingleMachine(product)
-            ? <>Key {PRODUCT_LABEL[product]}: chỉ kích hoạt trên <b>1 máy</b>, máy đầu tiên được gắn cố định — sang máy khác phải mua key mới. Chỉ Super Admin gỡ gắn máy được (vd khách cài lại Windows / đổi điện thoại).
+            ? <>Key {PRODUCT_LABEL[product]}: chỉ kích hoạt trên <b>1 máy</b>, máy đầu tiên được gắn cố định — sang máy khác phải mua key mới. Admin gỡ gắn máy được khi cần (vd khách cài lại Windows / đổi điện thoại).
               {product !== 'zalo' && <> Key máy tính chỉ dùng trên máy tính, key điện thoại chỉ dùng trong app điện thoại — <b>không dùng lẫn</b>.</>}</>
             : <>Key Zalo: gói Basic / Đồng / Bạc / Vàng, tối đa 3 máy — khách đăng xuất trong tool để chuyển máy.</>}
         </div>
@@ -158,7 +158,6 @@ export default function Licenses({ me, userFilter, clearUserFilter }) {
               const [cls, label] = licenseState(l)
               const reason = l.status === 'locked' ? l.lock_reason : l.status === 'revoked' ? l.revoke_reason : null
               const single = isSingleMachine(l.product)
-              const canUnbind = !single || me?.is_superadmin
               return (
                 <tr key={l.id} className={l.status === 'revoked' ? 'dim' : ''}>
                   <td>
@@ -191,15 +190,15 @@ export default function Licenses({ me, userFilter, clearUserFilter }) {
                       <div key={d.id} className="small device"
                         title={`Mã máy: ${d.machine_id}\nKích hoạt: ${fmtDate(d.activated_at)}\nHoạt động gần nhất: ${fmtDate(d.last_seen_at)}\nIP: ${d.last_ip || ''}`}>
                         <span>{d.device_name || <code>{d.machine_id.slice(0, 10)}…</code>}</span>
-                        {canUnbind && (
-                          <button className="btn xs ghost" title={single ? 'Gỡ gắn máy (Super Admin)' : 'Gỡ máy này'}
+                        {(
+                          <button className="btn xs ghost" title={single ? 'Gỡ gắn máy' : 'Gỡ máy này'}
                             onClick={() => act(() => api.del(`/api/licenses/${l.id}/devices/${d.id}`), single
                               ? `Gỡ gắn máy "${d.device_name || d.machine_id}" khỏi key ${PRODUCT_LABEL[l.product]}?\nKey sẽ kích hoạt được trên 1 máy MỚI. Chỉ làm khi khách cài lại Windows / đổi máy có lý do chính đáng.`
                               : `Gỡ máy "${d.device_name || d.machine_id}" khỏi key? Slot sẽ trống cho máy khác.`)}>✕</button>
                         )}
                       </div>
                     ))}
-                    {single && l.bound_machine_id && !l.devices.length && me?.is_superadmin && (
+                    {single && l.bound_machine_id && !l.devices.length && (
                       <button className="btn xs ghost" onClick={() => act(() => api.post(`/api/licenses/${l.id}/unbind`), `Gỡ gắn máy khỏi key ${l.license_key}? Key sẽ kích hoạt được trên 1 máy mới.`)}>Gỡ gắn máy</button>
                     )}
                   </td>

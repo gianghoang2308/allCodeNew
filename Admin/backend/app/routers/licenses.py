@@ -12,7 +12,7 @@ from .. import config
 from ..database import get_db
 from ..models import Admin, License, LicenseDevice, LicenseLog, User
 from ..schemas import LicenseCreate, LicenseOut, LicenseUpdate, LogOut, ReasonIn, RenewIn
-from ..security import generate_license_key, get_current_admin, require_superadmin
+from ..security import generate_license_key, get_current_admin
 from .users import create_user
 
 router = APIRouter(prefix="/api/licenses", tags=["licenses"])
@@ -278,18 +278,11 @@ def renew(license_id: int, body: RenewIn, db: Session = Depends(get_db), _: Admi
     return _save(db, lic)
 
 
-def _require_unbind_right(lic: License, me: Admin) -> None:
-    """Key sms/email gan co dinh 1 may: chi Super Admin duoc go (truong hop dac biet nhu cai lai Win)."""
-    if _single(lic) and not me.is_superadmin:
-        raise HTTPException(403, f"Key {config.PRODUCTS[lic.product]} gắn cố định 1 máy — chỉ Super Admin được gỡ máy")
-
-
 @router.delete("/{license_id}/devices/{device_id}", response_model=LicenseOut)
 def remove_device(license_id: int, device_id: int, db: Session = Depends(get_db), me: Admin = Depends(get_current_admin)):
     """Go 1 may (khach mat may / cai lai Win, khong dang xuat duoc) -> nha slot.
-    Key sms/email: chi Super Admin, go luon gan may de key kich hoat duoc tren may moi."""
+    Key sms/email: moi admin deu go duoc, go luon gan may de key kich hoat duoc tren may moi."""
     lic = _get(db, license_id)
-    _require_unbind_right(lic, me)
     device = next((d for d in lic.devices if d.id == device_id), None)
     if device is None:
         raise HTTPException(404, "Không tìm thấy máy")
@@ -301,8 +294,8 @@ def remove_device(license_id: int, device_id: int, db: Session = Depends(get_db)
 
 
 @router.post("/{license_id}/unbind", response_model=LicenseOut)
-def unbind_machine(license_id: int, db: Session = Depends(get_db), me: Admin = Depends(require_superadmin)):
-    """Super Admin go gan may cua key sms/email (ke ca khi may da bi go khoi danh sach)."""
+def unbind_machine(license_id: int, db: Session = Depends(get_db), me: Admin = Depends(get_current_admin)):
+    """Admin go gan may cua key sms/email (ke ca khi may da bi go khoi danh sach)."""
     lic = _get(db, license_id)
     if not _single(lic):
         raise HTTPException(400, "Chỉ áp dụng cho key SMS/Email")
@@ -311,7 +304,7 @@ def unbind_machine(license_id: int, db: Session = Depends(get_db), me: Admin = D
         raise HTTPException(400, "Key chưa gắn với máy nào")
     lic.devices.clear()
     lic.bound_machine_id = lic.bound_at = None
-    _log(db, lic, "deactivate", f"Super Admin {me.username} gỡ gắn máy, key kích hoạt lại được trên máy mới", old)
+    _log(db, lic, "deactivate", f"Admin {me.username} gỡ gắn máy, key kích hoạt lại được trên máy mới", old)
     return _save(db, lic)
 
 
@@ -319,7 +312,6 @@ def unbind_machine(license_id: int, db: Session = Depends(get_db), me: Admin = D
 def reset_devices(license_id: int, db: Session = Depends(get_db), me: Admin = Depends(get_current_admin)):
     """Go tat ca may de khach kich hoat lai tren may khac."""
     lic = _get(db, license_id)
-    _require_unbind_right(lic, me)
     n = len(lic.devices)
     lic.devices.clear()
     if _single(lic):

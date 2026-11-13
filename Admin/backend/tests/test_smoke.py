@@ -321,12 +321,13 @@ def test_devices_single_machine_rights(client, auth):
     k = _create(client, auth, product="sms_mobile").json()[0]
     dev = _add_device(k["id"], "m:phone-123", bind=True)
     url = f"/api/licenses/{k['id']}"
-    assert client.delete(f"{url}/devices/{dev}", headers=staff).status_code == 403
-    assert client.post(url + "/reset-devices", headers=staff).status_code == 403
-    assert client.post(url + "/unbind", headers=staff).status_code == 403
-    r = client.delete(f"{url}/devices/{dev}", headers=auth)
+    # Admin thuong (khong phai Super Admin) cung go may key sms/email duoc
+    r = client.delete(f"{url}/devices/{dev}", headers=staff)
     assert r.status_code == 200 and r.json()["devices"] == [] and r.json()["bound_machine_id"] is None
-    assert client.post(url + "/unbind", headers=auth).status_code == 400   # da go roi
+    assert client.post(url + "/unbind", headers=staff).status_code == 400   # da go roi
+    _add_device(k["id"], "m:phone-456", bind=True)
+    r = client.post(url + "/reset-devices", headers=staff)
+    assert r.status_code == 200 and r.json()["bound_machine_id"] is None
     assert client.get(url + "/logs", headers=auth).json()[0]["event"] == "deactivate"
 
 
@@ -336,7 +337,8 @@ def test_unbind_bound_without_device(client, auth):
     with SessionLocal() as db:
         db.delete(db.get(LicenseDevice, dev))
         db.commit()
-    r = client.post(f"/api/licenses/{k['id']}/unbind", headers=auth)
+    staff = _staff(client, auth)
+    r = client.post(f"/api/licenses/{k['id']}/unbind", headers=staff)
     assert r.status_code == 200 and r.json()["bound_machine_id"] is None
 
 
