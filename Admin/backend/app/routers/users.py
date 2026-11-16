@@ -54,15 +54,18 @@ def create_user(db: Session, body: UserCreate, me: Admin) -> User:
 @router.get("", response_model=list[UserOut])
 def list_users(search: str | None = None, status: str | None = None,
                db: Session = Depends(get_db), _: Admin = Depends(get_current_admin)):
-    stmt = select(User)
+    # Dem key cua tung khach ngay trong cung 1 cau SQL (truoc day them 1 cau rieng = them 1 vong goi DB)
+    agg = (select(License.user_id, func.count().label("total"),
+                  func.count().filter(License.status == "active").label("active"))
+           .group_by(License.user_id).subquery())
+    stmt = select(User, agg.c.total, agg.c.active).outerjoin(agg, agg.c.user_id == User.id)
     if search:
         like = f"%{search.strip()}%"
         stmt = stmt.where(or_(User.full_name.ilike(like), User.email.ilike(like), User.phone.ilike(like)))
     if status:
         stmt = stmt.where(User.status == status)
-    users = db.scalars(stmt.order_by(User.id.desc())).all()
-    counts = _counts(db, [u.id for u in users])
-    return [_out(u, counts) for u in users]
+    rows = db.execute(stmt.order_by(User.id.desc())).all()
+    return [_out(u, {u.id: (total or 0, active or 0)}) for u, total, active in rows]
 
 
 @router.post("", response_model=UserOut, status_code=201)

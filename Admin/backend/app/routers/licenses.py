@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from .. import config
 from ..database import get_db
@@ -151,7 +151,9 @@ def stats(product: str | None = None, db: Session = Depends(get_db), _: Admin = 
 def list_licenses(search: str | None = None, plan: str | None = None, status: str | None = None,
                   user_id: int | None = None, product: str | None = None,
                   db: Session = Depends(get_db), _: Admin = Depends(get_current_admin)):
-    rows = db.scalars(_query(search, plan, status, user_id, product).order_by(License.id.desc())).unique().all()
+    # joinedload: lay luon danh sach may trong cung 1 cau SQL (mac dinh selectin = them 1 vong goi DB)
+    stmt = _query(search, plan, status, user_id, product).options(joinedload(License.devices))
+    rows = db.scalars(stmt.order_by(License.id.desc())).unique().all()
     return [_out(r) for r in rows]
 
 

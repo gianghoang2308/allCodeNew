@@ -45,6 +45,13 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
+  // Dang nhap xong: sau khi tab Quan ly Key tai xong (~1s) thi tai ngam san cac tab con lai -> bam sang la co ngay
+  useEffect(() => {
+    if (!me) return
+    const t = setTimeout(() => setVisited((v) => ({ ...v, customers: true, logs: true, admins: true })), 1000)
+    return () => clearTimeout(t)
+  }, [me?.id])
+
   useEffect(() => {
     setUnauthorizedHandler(logout)
     if (!getToken()) return
