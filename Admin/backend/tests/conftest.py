@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import mailer, ratelimit  # noqa: E402
+from app import mailer, ratelimit, security  # noqa: E402
 from app.database import Base, engine  # noqa: E402
 from app.main import app, seed_default_admin  # noqa: E402
 
@@ -37,6 +37,7 @@ def fresh_db(monkeypatch):
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     seed_default_admin()
+    security.clear_admin_cache()   # DB tao lai moi test, id admin lap lai
     for name in dir(ratelimit):
         obj = getattr(ratelimit, name)
         if isinstance(obj, ratelimit.RateLimiter):

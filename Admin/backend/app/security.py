@@ -1,6 +1,7 @@
 import hashlib
 import re
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -8,7 +9,8 @@ import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.orm import Session
+from sqlalchemy import event, inspect
+from sqlalchemy.orm import Session, make_transient_to_detached
 
 from . import config
 from .database import get_db
@@ -88,6 +90,35 @@ def normalize_key(key: str) -> str:
     return "-".join(raw[i:i + 4] for i in range(0, len(raw), 4))
 
 
+# Moi request deu can thong tin admin -> nho tam ADMIN_CACHE_SECONDS giay de khong phai hoi DB (o xa) moi lan.
+# Sua admin qua app (doi mat khau -> token_version, khoa, doi quyen...) xoa cache NGAY (su kien after_update);
+# chi khi sua thang trong database moi mat toi da ADMIN_CACHE_SECONDS giay de co hieu luc.
+ADMIN_CACHE_SECONDS = 30
+_admin_cache: dict[int, tuple[float, Admin]] = {}
+
+
+def clear_admin_cache() -> None:
+    _admin_cache.clear()
+
+
+@event.listens_for(Admin, "after_update")
+@event.listens_for(Admin, "after_delete")
+def _invalidate_admin(_mapper, _conn, target: Admin) -> None:
+    _admin_cache.pop(target.id, None)
+
+
+def _cached_admin(db: Session, admin_id: int) -> Admin | None:
+    hit = _admin_cache.get(admin_id)
+    if hit and time.monotonic() - hit[0] < ADMIN_CACHE_SECONDS:
+        return db.merge(hit[1], load=False)   # gan ban sao vao session, khong chay SELECT
+    admin = db.get(Admin, admin_id)
+    if admin is not None:
+        snap = Admin(**{c.key: getattr(admin, c.key) for c in inspect(Admin).column_attrs})
+        make_transient_to_detached(snap)
+        _admin_cache[admin_id] = (time.monotonic(), snap)
+    return admin
+
+
 def get_current_admin(
     creds: HTTPAuthorizationCredentials | None = Depends(_bearer),
     db: Session = Depends(get_db),
@@ -101,7 +132,7 @@ def get_current_admin(
         admin_id = int(payload.get("sub", 0))
     except (jwt.PyJWTError, ValueError, TypeError):
         raise unauthorized
-    admin = db.get(Admin, admin_id)
+    admin = _cached_admin(db, admin_id)
     # Token phat hanh truoc lan doi/dat lai mat khau gan nhat -> bi tu choi
     if admin is None or not admin.is_active or payload.get("ver") != (admin.token_version or 0):
         raise unauthorized
