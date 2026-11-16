@@ -74,6 +74,15 @@ LOOSE_MATCH = {
 DONE_MARKS = {"đã gửi", "da gui", "thành công", "thanh cong"}
 
 
+FAILED_STATUSES = ("Thất bại", "Lỗi Email")
+
+
+def status_display(status: str) -> str:
+    """Chữ hiện trên bảng: dòng lỗi thêm lý do -> 'Chưa gửi (Thất bại)'. Excel vẫn ghi sent_label."""
+    label = sent_label(status)
+    return f"{label} ({status})" if status in FAILED_STATUSES else label
+
+
 def sent_label(status: str) -> str:
     """Trạng thái hiện cho người dùng / ghi ra Excel: Đã gửi / Đang gửi / Chưa gửi."""
     if status == "Thành công":
@@ -561,7 +570,8 @@ class EmailAppPro(ctk.CTk):
             self.tree.heading(col, text=text)
             self.tree.column(col, width=width, anchor=anchor)
         self.tree.tag_configure("success", foreground=COLOR_OK)
-        self.tree.tag_configure("fail", foreground=COLOR_ERR)
+        # Thư không gửi được (thất bại / email sai): cả dòng nền đỏ chữ trắng, giống tool Zalo / SMS
+        self.tree.tag_configure("fail", background="#c62828", foreground="white")
         self.tree.tag_configure("notpl", foreground="#cfcfcf")
 
         scrollbar = ctk.CTkScrollbar(table_frame, command=self.tree.yview)
@@ -709,11 +719,11 @@ class EmailAppPro(ctk.CTk):
         tpl = r["tpl"]
         subject = et.fill(tpl["subject"], lambda name: row_value(r, name)) if tpl else ""
         return ("☑" if r["selected"] else "☐", r["email"], r["hoten"], r["mahd"], r["han"], r["sotien"],
-                tpl["name"] if tpl else NO_TEMPLATE, short(subject), sent_label(r["status"]))
+                tpl["name"] if tpl else NO_TEMPLATE, short(subject), status_display(r["status"]))
 
     def _row_tag(self, i, r):
         if r["status"] == "Thành công": return "success"
-        if r["status"] in ("Thất bại", "Lỗi Email"): return "fail"
+        if r["status"] in FAILED_STATUSES: return "fail"
         return "notpl" if not r["tpl"] else ("even" if i % 2 == 0 else "odd")
 
     def update_table(self):

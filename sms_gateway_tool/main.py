@@ -226,6 +226,21 @@ RETRY_STATUSES = {"Lỗi", "Thất bại", "Đã hủy"}   # chắc chắn chưa
 UNCONFIRMED_MARKS = {"chưa xác nhận", "chua xac nhan", "đang gửi", "dang gui"}
 
 
+ROW_BG, ROW_FG = "#000000", "#ffffff"
+FAIL_BG = "#c62828"   # nền đỏ cho dòng không gửi được (giống tool Zalo / Email)
+
+
+def row_bg(r):
+    """Dòng gửi lỗi / thất bại / bị hủy (chắc chắn chưa gửi) -> nền đỏ."""
+    return FAIL_BG if r.get("status") in RETRY_STATUSES else ROW_BG
+
+
+def status_display(status):
+    """Chữ hiện trên bảng: như sent_label, dòng lỗi thêm lý do -> 'Chưa gửi (Thất bại)'. Excel vẫn ghi sent_label."""
+    label = sent_label(status)
+    return f"{label} ({status})" if status in RETRY_STATUSES else label
+
+
 def sent_label(status):
     """Trạng thái hiện cho người dùng / ghi ra Excel: Đã gửi / Đang gửi / Chưa xác nhận / Chưa gửi."""
     if status in gw.SUCCESS_LABELS:
@@ -1048,7 +1063,8 @@ class MainWindow(QMainWindow):
             cb.setChecked(r["selected"])
             cb.stateChanged.connect(lambda state, i=idx: self.set_selected(i, state == Qt.Checked.value))
             holder = QWidget()
-            holder.setStyleSheet("background-color: #000000;")
+            bg = row_bg(r)
+            holder.setStyleSheet(f"background-color: {bg};")
             h = QHBoxLayout(holder)
             h.setContentsMargins(5, 0, 0, 0)
             h.addWidget(cb)
@@ -1061,12 +1077,12 @@ class MainWindow(QMainWindow):
                 f"{'Unicode' if unicode else 'GSM-7'}"
             )
             content = (f"[{r['template']}] " if r["template"] else "") + r["rendered"]
-            vals = [r["phone"], r["name"], r["case"], r["due"], r["amount"], content, check, sent_label(r["status"])]
+            vals = [r["phone"], r["name"], r["case"], r["due"], r["amount"], content, check, status_display(r["status"])]
             for col, value in enumerate(vals, start=1):
                 item = QTableWidgetItem(str(value))
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-                item.setBackground(QColor("#000000"))
-                item.setForeground(QColor("#ffffff"))
+                item.setBackground(QColor(bg))
+                item.setForeground(QColor(ROW_FG))
                 if col == 6:
                     item.setToolTip(r["rendered"])
                 if col == 8:   # rê chuột vào trạng thái: xem chi tiết / lý do lỗi
@@ -1344,13 +1360,18 @@ class MainWindow(QMainWindow):
             cb.blockSignals(True)
             cb.setChecked(r["selected"])
             cb.blockSignals(False)
+        bg = row_bg(r)
+        if holder:
+            holder.setStyleSheet(f"background-color: {bg};")
+        for col in range(1, self.table.columnCount()):   # tô cả dòng (đỏ nếu không gửi được)
+            cell = self.table.item(display_row, col)
+            if cell:
+                cell.setBackground(QColor(bg))
+                cell.setForeground(QColor(ROW_FG))
         item = self.table.item(display_row, 8)
         if item:
-            label = sent_label(r["status"])
-            item.setText(label)
+            item.setText(status_display(r["status"]))
             item.setToolTip(" · ".join(filter(None, [r["status"], r.get("detail", "")])))
-            item.setBackground(QColor("#000000"))
-            item.setForeground(QColor("#ffffff"))
 
     def on_sms_finished(self):
         self.send_btn.setEnabled(True)

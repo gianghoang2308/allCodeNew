@@ -291,6 +291,13 @@ class ContactStore:
                 return val
         return cfg.STATUS_PENDING
 
+    def failed(self, idx: int) -> bool:
+        """Đã thử gửi nhưng không gửi được: còn 'Chưa gửi' mà có lý do lỗi (không tìm thấy, SĐT sai, lỗi...)."""
+        if self.status(idx) != cfg.STATUS_PENDING or 'thongbao' not in self.df.columns:
+            return False
+        note = self.df.at[idx, 'thongbao']
+        return bool(pd.notna(note) and str(note).strip())
+
     def status_text(self, idx: int) -> str:
         """Trạng thái hiện trên bảng: 'Chưa gửi' kèm lý do (cột Thông báo) để phân biệt tin lỗi với tin chưa gửi lần nào."""
         status = self.status(idx)

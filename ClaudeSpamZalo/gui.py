@@ -30,6 +30,7 @@ AVATAR_SIZE = 44
 COLOR_OK, COLOR_WARN, COLOR_ERR, COLOR_BUSY = ("#1e8449", "#2ecc71"), "#e67e22", "#e74c3c", ("#b7950b", "#f1c40f")
 BORDER_IDLE, BORDER_SELECTED = ("#c8c8c8", "#3a3a3a"), "#1a73e8"
 TEXT_MAIN, TEXT_DIM = ("gray10", "white"), ("gray35", "#cfcfcf")
+FAIL_BG = "#c62828"   # nền đỏ cho dòng không gửi được (giống tool SMS / Email)
 LICENSE_BAR_COLOR = "#14532d"   # thanh bản quyền giữ nguyên màu ở cả 2 giao diện
 
 PREVIEW_CHARS = 28   # cột Nội dung chỉ hiện đoạn đầu, kích đúp để xem/sửa đầy đủ
@@ -247,6 +248,7 @@ class AccountTab(ctk.CTkFrame):
         f.grid_rowconfigure(0, weight=1)
         f.grid_columnconfigure(0, weight=1)
 
+        self.tree.tag_configure("fail", background=FAIL_BG, foreground="white")   # tin không gửi được
         self.tree.bind("<Button-1>", self.on_click_check)
         self.tree.bind("<Double-1>", self.on_double_click)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.app.on_customer_change())
@@ -260,8 +262,8 @@ class AccountTab(ctk.CTkFrame):
         ctk.CTkLabel(f, text="Khoảng cách (giây):").pack(side="left", padx=(20, 5))
         self.delay_var = ctk.StringVar(value=str(cfg.DEFAULT_DELAY))
         ctk.CTkEntry(f, width=60, textvariable=self.delay_var).pack(side="left")
-        # Đếm giây đang chờ giữa 2 tin: "⏱ 12/30s"
-        self.lbl_countdown = ctk.CTkLabel(f, text="", width=90, text_color=COLOR_BUSY,
+        # Đếm ngược số giây còn phải chờ trước tin kế tiếp: "⏱ còn 12s"
+        self.lbl_countdown = ctk.CTkLabel(f, text="", width=110, text_color=COLOR_BUSY,
                                           font=ctk.CTkFont(size=14, weight="bold"))
         self.lbl_countdown.pack(side="left", padx=(8, 0))
 
@@ -320,7 +322,7 @@ class AccountTab(ctk.CTkFrame):
 
     def _show_countdown(self, elapsed: int, total: int):
         """elapsed=total=0 -> ẩn bộ đếm (đang gửi tin / đã xong)."""
-        self.lbl_countdown.configure(text=f"⏱ {elapsed}/{total}s" if total else "")
+        self.lbl_countdown.configure(text=f"⏱ còn {total - elapsed}s" if total else "")
 
     def _show_waiting(self, seconds: float, remaining: int):
         m, s = divmod(int(seconds) + 1, 60)
@@ -335,7 +337,7 @@ class AccountTab(ctk.CTkFrame):
             self.tree.insert("", "end", iid=str(idx), values=(
                 CHECKED, idx + 1, f(idx, "sdt"), f(idx, "hoten"), f(idx, "mahd"),
                 f(idx, "han"), f(idx, "sotien"), preview(self.store.message(idx)), self.store.status_text(idx),
-            ))
+            ), tags=self._row_tags(idx))
         first = self.tree.get_children()
         if first:   # chọn sẵn khách đầu tiên để cột mẫu tin nhắn hiện nội dung đã điền
             self.tree.selection_set(first[0])
@@ -652,6 +654,10 @@ class AccountTab(ctk.CTkFrame):
         iid = str(idx)
         if self.tree.exists(iid):
             self.tree.set(iid, "trangthai", self.store.status_text(idx))   # Đã gửi / Đang gửi... / Chưa gửi (kèm lý do lỗi)
+            self.tree.item(iid, tags=self._row_tags(idx))
+
+    def _row_tags(self, idx) -> tuple:
+        return ("fail",) if self.store.failed(idx) else ()
 
     def _wait_qr(self):
         other = self.app.qr_login_tab()

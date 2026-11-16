@@ -96,6 +96,7 @@ private val GREEN = Color(0xFF16A34A)
 private val RED = Color(0xFFDC2626)
 private val AMBER = Color(0xFFD97706)
 private val BLUE = Color(0xFF2563EB)
+private val FAILED_BG = Color(0xFFFEE2E2)
 
 private enum class Screen { Main, Templates, History, ChangeKey, Device, Gmail }
 
@@ -421,11 +422,21 @@ fun MainScreen(
 
 @Composable
 private fun CustomerCard(c: Customer, enabled: Boolean, onToggle: (Boolean) -> Unit, onClick: () -> Unit) {
-    val border = if (c.error.isNotEmpty()) androidx.compose.foundation.BorderStroke(1.5.dp, AMBER) else null
+    // Thư không gửi được: cả thẻ nền đỏ nhạt + viền đỏ (giống tool máy tính)
+    val failed = c.status == Status.FAILED
+    val border = when {
+        failed -> androidx.compose.foundation.BorderStroke(2.dp, RED)
+        c.error.isNotEmpty() -> androidx.compose.foundation.BorderStroke(1.5.dp, AMBER)
+        else -> null
+    }
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         border = border,
-        colors = CardDefaults.cardColors(containerColor = if (c.selected) Color(0xFFF1F5FF) else Color(0xFFF7F7F7)),
+        colors = CardDefaults.cardColors(containerColor = when {
+            failed -> FAILED_BG
+            c.selected -> Color(0xFFF1F5FF)
+            else -> Color(0xFFF7F7F7)
+        }),
     ) {
         Row(Modifier.padding(start = 2.dp, end = 10.dp, top = 6.dp, bottom = 8.dp)) {
             Checkbox(checked = c.selected, onCheckedChange = onToggle, enabled = enabled)
