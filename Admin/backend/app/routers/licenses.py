@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
@@ -120,24 +120,31 @@ def plans(_: Admin = Depends(get_current_admin)):
 
 @router.get("/stats")
 def stats(product: str | None = None, db: Session = Depends(get_db), _: Admin = Depends(get_current_admin)):
+    """Tat ca so lieu trong 1 cau SQL (COUNT ... FILTER): DB o xa (Supabase Singapore) thi moi cau them 1 vong mang,
+    truoc day 16 cau chay noi tiep lam the "Quan ly Key" tai rat cham."""
     scope = [License.product == product] if product else []
 
     def count(*where):
-        return db.scalar(select(func.count()).select_from(License).where(*scope, *where))
+        conds = [*scope, *where]
+        return func.count().filter(and_(*conds)) if conds else func.count()
 
-    return {
+    cols = {
         "total": count(),
         "active": count(License.status == "active", _not_expired()),
         "unused": count(License.status == "active", _not_expired(), ~License.devices.any()),
         "expired": count(License.status == "active", ~_not_expired()),
         "locked": count(License.status == "locked"),
         "revoked": count(License.status == "revoked"),
-        "devices": db.scalar(select(func.count()).select_from(LicenseDevice).join(License).where(*scope)),
-        "users": db.scalar(select(func.count()).select_from(User)),
-        "by_plan": {p: count(License.plan == p) for p in config.PLANS},
-        "by_product": {p: db.scalar(select(func.count()).select_from(License).where(License.product == p))
-                       for p in config.PRODUCTS},
+        "devices": select(func.count()).select_from(LicenseDevice).join(License).where(*scope).scalar_subquery(),
+        "users": select(func.count()).select_from(User).scalar_subquery(),
+        **{f"plan_{p}": count(License.plan == p) for p in config.PLANS},
+        **{f"product_{p}": func.count().filter(License.product == p) for p in config.PRODUCTS},   # khong theo scope
     }
+    row = db.execute(select(*(c.label(k) for k, c in cols.items())).select_from(License)).one()._mapping
+    out = {k: row[k] for k in ("total", "active", "unused", "expired", "locked", "revoked", "devices", "users")}
+    out["by_plan"] = {p: row[f"plan_{p}"] for p in config.PLANS}
+    out["by_product"] = {p: row[f"product_{p}"] for p in config.PRODUCTS}
+    return out
 
 
 @router.get("", response_model=list[LicenseOut])

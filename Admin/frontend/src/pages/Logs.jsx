@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api, EVENT_LABEL, PRODUCTS } from '../api.js'
 import { LogTable } from './Licenses.jsx'
+import { useRefreshOnShow } from '../hooks.js'
 
-export default function Logs() {
+export default function Logs({ active = true }) {
   const [logs, setLogs] = useState(null)
   const [filters, setFilters] = useState({ search: '', product: '', event: '', success: '' })
   const [error, setError] = useState('')
@@ -21,6 +22,7 @@ export default function Logs() {
     const t = setTimeout(load, 250)
     return () => clearTimeout(t)
   }, [filters])
+  useRefreshOnShow(active, load)
 
   return (
     <>

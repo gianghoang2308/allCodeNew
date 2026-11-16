@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api, fmtDate } from '../api.js'
 import Modal from '../Modal.jsx'
+import { useRefreshOnShow } from '../hooks.js'
 import PasswordInput from '../PasswordInput.jsx'
 import PasswordRules, { passwordValid } from '../PasswordRules.jsx'
 
 const EMPTY = { username: '', password: '', email: '', full_name: '', is_superadmin: false }
 
-export default function Admins({ me }) {
+export default function Admins({ me, active = true }) {
   const [rows, setRows] = useState([])
   const [form, setForm] = useState(EMPTY)
   const [error, setError] = useState('')
@@ -15,6 +16,7 @@ export default function Admins({ me }) {
 
   const load = () => api.get('/api/admins').then(setRows).catch((e) => setError(e.message))
   useEffect(() => { load() }, [])
+  useRefreshOnShow(active, load)
 
   const create = async (e) => {
     e.preventDefault()

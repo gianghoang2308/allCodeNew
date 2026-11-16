@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useRefreshOnShow } from '../hooks.js'
 import {
   api, copy, daysLeft, DURATIONS, EVENT_LABEL, fmtDate, fromLocalInput, isSingleMachine, PLAN_LABEL, PLANS,
   PRODUCT_LABEL, PRODUCTS, toLocalInput,
@@ -31,33 +32,47 @@ export function ProductBadge({ product }) {
   return <span className={`badge prod-${product}`}>{PRODUCT_LABEL[product] || product}</span>
 }
 
-export default function Licenses({ me, userFilter, clearUserFilter }) {
+export default function Licenses({ me, active = true, userFilter, clearUserFilter }) {
   const [rows, setRows] = useState(null)
   const [stats, setStats] = useState(null)
   const [product, setProductState] = useState('zalo') // moi tab = 1 tool: zalo | sms | email
-  const setProduct = (p) => { if (p !== product) { setRows(null); setStats(null); setProductState(p) } }
   const [filters, setFilters] = useState({ search: '', plan: '', status: '' })
   const [error, setError] = useState('')
   const [modal, setModal] = useState(null) // {type, license}
   const [created, setCreated] = useState(null)
+  const cache = useRef({})      // ket qua da tai theo bo loc -> doi tool/quay lai hien ngay, tai lai ngam phia sau
+  const latest = useRef('')     // bo qua ket qua cu tra ve muon (bam doi tool nhanh)
 
-  const qs = () => new URLSearchParams(Object.entries({
-    ...filters, plan: product === 'zalo' ? filters.plan : '', product, user_id: userFilter?.id || '',
+  const qs = (p = product) => new URLSearchParams(Object.entries({
+    ...filters, plan: p === 'zalo' ? filters.plan : '', product: p, user_id: userFilter?.id || '',
   }).filter(([, v]) => v)).toString()
 
+  const setProduct = (p) => {
+    if (p === product) return
+    const hit = cache.current[qs(p)]
+    setRows(hit?.rows ?? null)
+    setStats(hit?.stats ?? null)
+    setProductState(p)
+  }
+
   const load = async () => {
+    const key = qs()
+    latest.current = key
     try {
       const [list, st] = await Promise.all([
-        api.get(`/api/licenses?${qs()}`),
+        api.get(`/api/licenses?${key}`),
         api.get(`/api/licenses/stats?product=${product}`),
       ])
+      cache.current[key] = { rows: list, stats: st }
+      if (latest.current !== key) return
       setRows(list)
       setStats(st)
       setError('')
     } catch (err) {
-      setError(err.message)
+      if (latest.current === key) setError(err.message)
     }
   }
+  useRefreshOnShow(active, load)
 
   useEffect(() => {
     const t = setTimeout(load, 250)

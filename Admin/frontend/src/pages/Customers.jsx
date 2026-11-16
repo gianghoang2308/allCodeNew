@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api, fmtDate } from '../api.js'
 import Modal from '../Modal.jsx'
+import { useRefreshOnShow } from '../hooks.js'
 
-export default function Customers({ onShowKeys }) {
+export default function Customers({ active = true, onShowKeys }) {
   const [rows, setRows] = useState(null)
   const [filters, setFilters] = useState({ search: '', status: '' })
   const [error, setError] = useState('')
@@ -22,6 +23,7 @@ export default function Customers({ onShowKeys }) {
     const t = setTimeout(load, 250)
     return () => clearTimeout(t)
   }, [filters])
+  useRefreshOnShow(active, load)
 
   const act = async (fn, confirmMsg) => {
     if (confirmMsg && !confirm(confirmMsg)) return

@@ -22,7 +22,10 @@ const INITIAL_RESET_TOKEN = takeResetToken()
 export default function App() {
   const [me, setMe] = useState(null)
   const [loading, setLoading] = useState(!!getToken())
-  const [tab, setTab] = useState('licenses')
+  const [tab, setTabState] = useState('licenses')
+  // Tab da mo thi giu lai (chi an di) -> chuyen qua lai khong phai tai lai tu dau
+  const [visited, setVisited] = useState({ licenses: true })
+  const setTab = (t) => { setVisited((v) => (v[t] ? v : { ...v, [t]: true })); setTabState(t) }
   const [userFilter, setUserFilter] = useState(null) // xem key cua 1 khach (tu trang Khach hang)
   const [resetToken, setResetToken] = useState(INITIAL_RESET_TOKEN)
   const [authView, setAuthView] = useState('login') // login | forgot
@@ -31,7 +34,8 @@ export default function App() {
   const logout = () => {
     setToken(null)
     setMe(null)
-    setTab('licenses')
+    setTabState('licenses')
+    setVisited({ licenses: true })
   }
 
   useEffect(() => {
@@ -87,10 +91,18 @@ export default function App() {
         </div>
       </aside>
       <main className="content">
-        {tab === 'licenses' && <Licenses me={me} userFilter={userFilter} clearUserFilter={() => setUserFilter(null)} />}
-        {tab === 'customers' && <Customers onShowKeys={(u) => { setUserFilter(u); setTab('licenses') }} />}
-        {tab === 'logs' && <Logs />}
-        {tab === 'admins' && me.is_superadmin && <Admins me={me} />}
+        {visited.licenses && (
+          <div hidden={tab !== 'licenses'}>
+            <Licenses me={me} active={tab === 'licenses'} userFilter={userFilter} clearUserFilter={() => setUserFilter(null)} />
+          </div>
+        )}
+        {visited.customers && (
+          <div hidden={tab !== 'customers'}>
+            <Customers active={tab === 'customers'} onShowKeys={(u) => { setUserFilter(u); setTab('licenses') }} />
+          </div>
+        )}
+        {visited.logs && <div hidden={tab !== 'logs'}><Logs active={tab === 'logs'} /></div>}
+        {visited.admins && me.is_superadmin && <div hidden={tab !== 'admins'}><Admins me={me} active={tab === 'admins'} /></div>}
         {tab === 'password' && <ChangePassword me={me} onUpdated={setMe} />}
       </main>
     </div>
