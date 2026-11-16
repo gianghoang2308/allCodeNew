@@ -61,23 +61,26 @@ FIELD_ALIASES = {
     'lh': ['lh', 'sđt liên hệ', 'sdt liên hệ', 'sdt lien he', 'số điện thoại liên hệ', 'số điện thoại người nộp tiền'],
     'noidung': ['noidung', 'nội dung', 'message', 'tin nhắn'],
     'songay': ['songay', 'dpd ld', 'dpd_ld', 'số ngày quá hạn', 'số ngày quá hạ', 'so ngay qua han', 'dpd', 'số ngày'],
+    'email': ['email', 'e-mail', 'mail', 'địa chỉ email', 'thư điện tử'],
+    'stt': ['stt', 'tt', 'số thứ tự'],
 }
 FORMATTERS = {'sdt': normalize_phone, 'han': format_date, 'sotien': format_money, 'tongduno': format_money,
-              'songay': lambda v: re.sub(r'\.0+$', '', v)}
+              'songay': lambda v: re.sub(r'\.0+$', '', v), 'stt': lambda v: re.sub(r'\.0+$', '', v)}
 # Cột chỉ để đánh số, không thành nút chèn biến
 IGNORED_COLUMNS = {'stt', 'tt'}
 
 # Biến dùng được trong nội dung tin nhắn, ví dụ "Kính gửi {hoten}" -> nhãn hiện trên nút chèn
 PLACEHOLDER_LABELS = {'hoten': 'Tên khách', 'mahd': 'Số hợp đồng', 'han': 'Hạn thanh toán',
                       'sotien': 'Số tiền thanh toán tối thiểu', 'songay': 'Số ngày quá hạn', 'sdt': 'SĐT',
-                      'tongduno': 'Tổng tiền quá hạn', 'makh': 'Mã khách hàng', 'lh': 'SĐT liên hệ'}
+                      'tongduno': 'Tổng tiền quá hạn', 'makh': 'Mã khách hàng', 'lh': 'SĐT liên hệ',
+                      'email': 'Email'}
 # SĐT người nộp tiền liên hệ (biến {lh}): mặc định khi file Excel không có cột SĐT liên hệ
 DEFAULT_CONTACT_PHONE = '0964.598.194'
 PLACEHOLDERS = list(PLACEHOLDER_LABELS)
 # Dữ liệu giả để xem trước mẫu khi chưa import Excel
 SAMPLE_VALUES = {'hoten': 'Nguyễn Văn A', 'mahd': 'HD000123', 'han': '20/11/2026',
                  'sotien': '2.000.000', 'songay': '15', 'sdt': '0901234567', 'tongduno': '10.000.000',
-                 'makh': 'KH000123', 'lh': DEFAULT_CONTACT_PHONE}
+                 'makh': 'KH000123', 'lh': DEFAULT_CONTACT_PHONE, 'email': 'nguyenvana@gmail.com'}
 SHORT_FIELD_ALIASES = {'ten': 'hoten', 'hd': 'mahd', 'dpd': 'songay', 'min': 'sotien', 'dn': 'tongduno'}
 
 

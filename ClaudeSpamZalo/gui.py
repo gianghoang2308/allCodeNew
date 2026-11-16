@@ -42,11 +42,14 @@ CHIPS_PER_ROW = 6
 COLUMNS = [
     ("check", "☑", 32, "center"),
     ("stt", "STT", 40, "center"),
-    ("sdt", "SĐT", 100, "center"),
-    ("hoten", "Họ tên", 150, "w"),
-    ("mahd", "Mã hợp đồng", 110, "w"),
-    ("han", "Hạn TT", 85, "center"),
-    ("sotien", "Số tiền", 95, "e"),
+    ("mahd", "Số hợp đồng", 110, "w"),
+    ("makh", "Mã khách hàng", 100, "w"),
+    ("hoten", "Tên khách hàng", 150, "w"),
+    ("songay", "Số ngày quá hạn", 75, "center"),
+    ("tongduno", "Tổng tiền quá hạn", 105, "e"),
+    ("sotien", "Số tiền thanh toán tối thiểu", 105, "e"),
+    ("sdt", "Số điện thoại", 100, "center"),
+    ("email", "Email", 150, "w"),
     ("noidung", "Nội dung (kích đúp để sửa)", 200, "w"),
     ("trangthai", "Trạng thái", 170, "center"),
 ]
@@ -335,8 +338,9 @@ class AccountTab(ctk.CTkFrame):
         for idx in self.store.indices():
             f = self.store.field
             self.tree.insert("", "end", iid=str(idx), values=(
-                CHECKED, idx + 1, f(idx, "sdt"), f(idx, "hoten"), f(idx, "mahd"),
-                f(idx, "han"), f(idx, "sotien"), preview(self.store.message(idx)), self.store.status_text(idx),
+                CHECKED, f(idx, "stt") or idx + 1, f(idx, "mahd"), f(idx, "makh"), f(idx, "hoten"),
+                f(idx, "songay"), f(idx, "tongduno"), f(idx, "sotien"), f(idx, "sdt"), f(idx, "email"),
+                preview(self.store.message(idx)), self.store.status_text(idx),
             ), tags=self._row_tags(idx))
         first = self.tree.get_children()
         if first:   # chọn sẵn khách đầu tiên để cột mẫu tin nhắn hiện nội dung đã điền

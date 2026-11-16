@@ -1,7 +1,34 @@
 [
   {
-    "name": "Mẫu 16",
-    "text": "Cảnh báo Quý khách {ten}, VPBank thông báo nghĩa vụ thanh toán của hợp đồng {hd} đang quá hạn nhiều ngày.\nThanh toán số tiền tối thiểu {min}; tổng dư nợ {dn}.\nĐề nghị Quý khách sớm hoàn thành nghĩa vụ hoặc liên hệ {lh} để được hỗ trợ.",
-    "group": "warning"
+    "builtin_id": "notice-1",
+    "deleted": true
+  },
+  {
+    "builtin_id": "notice-3",
+    "deleted": true
+  },
+  {
+    "builtin_id": "request-1",
+    "deleted": true
+  },
+  {
+    "builtin_id": "warning-1",
+    "deleted": true
+  },
+  {
+    "builtin_id": "warning-2",
+    "deleted": true
+  },
+  {
+    "builtin_id": "warning-3",
+    "deleted": true
+  },
+  {
+    "builtin_id": "warning-4",
+    "deleted": true
+  },
+  {
+    "builtin_id": "warning-5",
+    "deleted": true
   }
 ]
