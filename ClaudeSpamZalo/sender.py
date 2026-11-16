@@ -39,7 +39,8 @@ def save_history(profile_dir: str, history: list[float]) -> None:
 class BatchSender:
     def __init__(self, store: ContactStore, on_status=None, on_login_needed=None, on_profile=None,
                  profile_dir: str = cfg.PROFILE_DIR, headless: bool = cfg.DEFAULT_HEADLESS,
-                 max_per_hour: int = cfg.DEFAULT_MAX_PER_HOUR, on_quota=None, on_wait=None, on_wait_qr=None):
+                 max_per_hour: int = cfg.DEFAULT_MAX_PER_HOUR, on_quota=None, on_wait=None, on_wait_qr=None,
+                 on_delay=None):
         """
         on_status(idx, status): gọi mỗi khi trạng thái 1 dòng đổi (từ thread gửi).
         on_login_needed(): gọi khi cần người dùng quét QR.
@@ -48,7 +49,10 @@ class BatchSender:
         on_quota(sent): số tin đã gửi trong 1 giờ qua (gọi lúc bắt đầu và sau mỗi tin thành công).
         on_wait(seconds, remaining): đủ max_per_hour tin/giờ -> chờ thêm `seconds` giây rồi tự gửi đợt tiếp,
             `remaining` = số người còn lại chưa gửi (gọi lại mỗi giây trong lúc chờ).
+        on_delay(elapsed, total): đang chờ giữa 2 tin, đã chờ `elapsed`/`total` giây (gọi mỗi giây);
+            (0, 0) khi hết chờ.
         """
+        self.on_delay = on_delay
         self.store = store
         self.on_status = on_status
         self.on_login_needed = on_login_needed
@@ -70,6 +74,20 @@ class BatchSender:
         end = time.time() + seconds
         while time.time() < end and not self._stop.is_set():
             time.sleep(0.3)
+
+    def _delay(self, seconds: float) -> None:
+        """Chờ giữa 2 tin, báo số giây đã chờ mỗi giây để GUI hiện bộ đếm."""
+        total = round(seconds)
+        start = time.time()
+        while not self._stop.is_set():
+            elapsed = time.time() - start
+            if elapsed >= seconds:
+                break
+            if self.on_delay:
+                self.on_delay(min(int(elapsed), total), total)
+            self._sleep(min(1 - elapsed % 1, seconds - elapsed))
+        if self.on_delay:
+            self.on_delay(0, 0)
 
     def _set(self, idx: int, status: str, save: bool = False) -> None:
         self.store.set_status(idx, status)
@@ -154,6 +172,6 @@ class BatchSender:
                     log.error("Lỗi khi gửi %s: %s", phone, str(e))
 
                 if n < len(todo) - 1 and not self._stop.is_set():
-                    self._sleep(delay + random.uniform(0, cfg.DELAY_JITTER))
+                    self._delay(delay + random.uniform(0, cfg.DELAY_JITTER))
 
         return success, failed

@@ -273,6 +273,19 @@ class ZaloClient:
         time.sleep(random.uniform(0.5, 0.9))
         page.keyboard.press("Enter")
         time.sleep(0.7)
+        # Zalo không gửi (vd. tin quá dài) thì chữ vẫn nằm trong ô soạn -> báo lỗi thay vì ghi "Đã gửi".
+        # So với đoạn đầu tin nhắn (không so ô rỗng) để chữ gợi ý của ô soạn không bị tính nhầm.
+        head = next((l.strip() for l in lines if l.strip()), "")[:20]
+        if head:
+            for _ in range(6):
+                try:
+                    if head not in (box.inner_text(timeout=1000) or ""):
+                        return
+                except PWTimeout:
+                    return   # ô soạn đã được thay mới sau khi gửi
+                time.sleep(0.5)
+            log.warning("Tin vẫn nằm trong ô soạn sau khi bấm Enter (%d ký tự)", len(message))
+            raise RuntimeError(f"Zalo không gửi tin ({len(message)} ký tự) - có thể tin quá dài")
 
     def _clear_search(self) -> None:
         try:

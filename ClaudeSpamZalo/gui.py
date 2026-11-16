@@ -117,7 +117,11 @@ class TextDialog(ctk.CTkToplevel):
         self.txt.tag_config("ph_bad", foreground="#ff6b6b")
         self.txt.bind("<KeyRelease>", lambda e: self._refresh())
 
-        ctk.CTkLabel(self, text=preview_label, anchor="w", text_color="gray").pack(fill="x", padx=15)
+        prow = ctk.CTkFrame(self, fg_color="transparent")
+        prow.pack(fill="x", padx=15)
+        ctk.CTkLabel(prow, text=preview_label, anchor="w", text_color="gray").pack(side="left")
+        self.lbl_count = ctk.CTkLabel(prow, text="", anchor="e")
+        self.lbl_count.pack(side="right")
         self.preview = ctk.CTkTextbox(self, wrap="word", height=130, fg_color=("gray95", "#1f1f1f"))
         self.preview.pack(fill="both", expand=True, padx=15, pady=4)
         self._refresh()
@@ -164,8 +168,12 @@ class TextDialog(ctk.CTkToplevel):
     def _update_preview(self):
         self.preview.configure(state="normal")
         self.preview.delete("1.0", "end")
-        self.preview.insert("1.0", fill_placeholders(self._text(), self.resolve))
+        filled = fill_placeholders(self._text(), self.resolve)
+        self.preview.insert("1.0", filled)
         self.preview.configure(state="disabled")
+        n = len(filled)
+        self.lbl_count.configure(text=f"{n} ký tự" + (" - tin dài, nên rút gọn" if n > cfg.LONG_MESSAGE_CHARS else ""),
+                                 text_color=COLOR_WARN if n > cfg.LONG_MESSAGE_CHARS else "gray")
 
     def _save(self):
         text = self._text()
@@ -252,6 +260,10 @@ class AccountTab(ctk.CTkFrame):
         ctk.CTkLabel(f, text="Khoảng cách (giây):").pack(side="left", padx=(20, 5))
         self.delay_var = ctk.StringVar(value=str(cfg.DEFAULT_DELAY))
         ctk.CTkEntry(f, width=60, textvariable=self.delay_var).pack(side="left")
+        # Đếm giây đang chờ giữa 2 tin: "⏱ 12/30s"
+        self.lbl_countdown = ctk.CTkLabel(f, text="", width=90, text_color=COLOR_BUSY,
+                                          font=ctk.CTkFont(size=14, weight="bold"))
+        self.lbl_countdown.pack(side="left", padx=(8, 0))
 
         self.headless_var = ctk.BooleanVar(value=self.account.get("headless", cfg.DEFAULT_HEADLESS))
         ctk.CTkCheckBox(f, text="Chạy ẩn", variable=self.headless_var,
@@ -306,6 +318,10 @@ class AccountTab(ctk.CTkFrame):
         self.lbl_quota.configure(text=f"1 giờ qua đã gửi: {sent}/{limit} tin",
                                  text_color=COLOR_ERR if sent >= limit else COLOR_OK)
 
+    def _show_countdown(self, elapsed: int, total: int):
+        """elapsed=total=0 -> ẩn bộ đếm (đang gửi tin / đã xong)."""
+        self.lbl_countdown.configure(text=f"⏱ {elapsed}/{total}s" if total else "")
+
     def _show_waiting(self, seconds: float, remaining: int):
         m, s = divmod(int(seconds) + 1, 60)
         limit = self.sender.max_per_hour if self.sender else ""
@@ -342,30 +358,24 @@ class AccountTab(ctk.CTkFrame):
                    readonly=self.is_running)
 
     def apply_template(self, name: str, text: str):
-        """Gán mẫu cho khách đang chọn (dòng tô xanh; Ctrl/Shift để chọn nhiều).
-        Ô ☑ chỉ quyết định ai được gửi, không liên quan tới mẫu."""
+        """Gán 1 mẫu cho TẤT CẢ người nhận đang tích ☑ (mỗi người tự điền {biến} theo dữ liệu của mình).
+        Muốn nội dung riêng cho 1 người thì kích đúp vào dòng đó."""
         if not self.store.loaded:
             messagebox.showwarning("Cảnh báo", f"[{self.name}] Chưa import file Excel")
             return
         if self.is_running:
             messagebox.showwarning("Cảnh báo", f"[{self.name}] Đang chạy, hãy dừng trước khi đổi nội dung")
             return
-        rows = [int(i) for i in self.tree.selection()]
+        rows = self._selected_indices()
         if not rows:
-            messagebox.showwarning("Cảnh báo", "Bấm chọn 1 khách trong bảng trước (Ctrl/Shift để chọn nhiều khách)")
+            messagebox.showwarning("Cảnh báo", "Chưa tích ☑ người nhận nào (bấm \"Chọn tất cả\" để tích hết)")
             return
-        if len(rows) > 1 and not messagebox.askyesno(
-                "Áp dụng mẫu", f"Áp dụng mẫu \"{name}\" cho {len(rows)} khách đang chọn?"):
+        if not messagebox.askyesno("Áp dụng mẫu", f"Áp dụng mẫu \"{name}\" cho {len(rows)} người nhận đã tích ☑?\n"
+                                                  "Nội dung hiện tại của các dòng này sẽ bị thay."):
             return
         self._save_messages(rows, text)
-        who = self.store.field(rows[0], "hoten") if len(rows) == 1 else f"{len(rows)} khách"
-        self._status(f"Đã áp dụng mẫu \"{name}\" cho {who}", COLOR_OK)
-        if len(rows) == 1:   # chuyển sang khách kế tiếp để chọn mẫu cho từng người liên tục
-            nxt = self.tree.next(str(rows[0]))
-            if nxt:
-                self.tree.selection_set(nxt)
-                self.tree.focus(nxt)
-                self.tree.see(nxt)
+        self._status(f"Đã áp dụng mẫu \"{name}\" cho {len(rows)} người nhận", COLOR_OK)
+        self.app.on_customer_change()
 
     def random_templates(self, templates_list: list[dict]):
         """Mỗi người nhận (dòng đang tích ☑) được gán ngẫu nhiên 1 mẫu."""
@@ -381,10 +391,6 @@ class AccountTab(ctk.CTkFrame):
         rows = self._selected_indices()
         if not rows:
             messagebox.showwarning("Cảnh báo", "Chưa tích ☑ người nhận nào")
-            return
-        if not messagebox.askyesno("Random mẫu", f"Gán ngẫu nhiên 1 trong {len(templates_list)} mẫu cho "
-                                                 f"{len(rows)} người nhận đã tích ở \"{self.name}\"?\n"
-                                                 "Nội dung hiện tại của các dòng này sẽ bị thay."):
             return
         picks = {idx: random.choice(templates_list) for idx in rows}
         self._save_messages(rows, {idx: t["text"] for idx, t in picks.items()})
@@ -615,6 +621,7 @@ class AccountTab(ctk.CTkFrame):
             max_per_hour=max_per_hour,
             on_quota=lambda sent: self.after(0, self._show_quota, sent),
             on_wait=lambda secs, remaining: self.after(0, self._show_waiting, secs, remaining),
+            on_delay=lambda elapsed, total: self.after(0, self._show_countdown, elapsed, total),
         )
         self._set_running(True)
         self._status("Đang gửi...", COLOR_BUSY)
@@ -679,6 +686,7 @@ class AccountTab(ctk.CTkFrame):
         self.btn_stop.configure(state="normal" if running and (self.sender or self.logging_in) else "disabled")
         if not running:
             self.sender = None
+            self._show_countdown(0, 0)
         self.app.refresh_card(self)
 
 
@@ -786,10 +794,33 @@ class TemplatePanel(ctk.CTkFrame):
         self.list.pack(fill="both", expand=True, padx=5)
         ctk.CTkButton(self, text="+ Nhập mẫu mới", command=self.add).pack(fill="x", padx=10, pady=(8, 4))
         ctk.CTkButton(self, text="🎲 Random mẫu cho người nhận", fg_color="#d35400", hover_color="#e67e22",
-                      command=lambda: self.app.current_tab().random_templates(
-                          [t for t in self.templates if t.get("group", "notice") == self.group])
-                      ).pack(fill="x", padx=10, pady=(4, 10))
+                      command=self.random_pick).pack(fill="x", padx=10, pady=4)
+        ctk.CTkButton(self, text="↺ Khôi phục mẫu mặc định", height=24, fg_color="transparent", border_width=1,
+                      text_color=TEXT_DIM, font=ctk.CTkFont(size=11),
+                      command=self.restore_defaults).pack(fill="x", padx=10, pady=(4, 10))
+        self.random_names: set[str] | None = None   # mẫu đã tích ở lần Random trước (nhớ trong phiên)
         self.render()
+
+    def random_pick(self):
+        tab = self.app.current_tab()
+        if not tab.store.loaded:
+            messagebox.showwarning("Cảnh báo", f"[{tab.name}] Chưa import file Excel")
+            return
+        if not self.templates:
+            messagebox.showwarning("Cảnh báo", "Chưa có mẫu nào")
+            return
+        RandomPickDialog(self, self.templates, self.group, self.random_names, tab, self._do_random)
+
+    def _do_random(self, tab: "AccountTab", chosen: list[dict]):
+        self.random_names = {t["name"] for t in chosen}
+        tab.random_templates(chosen)
+
+    def restore_defaults(self):
+        if messagebox.askyesno("Khôi phục mẫu mặc định",
+                               "Đưa lại toàn bộ mẫu mặc định về nội dung gốc?\n"
+                               "Mẫu mặc định đã sửa/xóa sẽ trở lại như ban đầu. Mẫu tự tạo giữ nguyên."):
+            self.templates = templates.restore_defaults(self.templates)
+            self._save()
 
     def set_group(self, key: str):
         self.group = key
@@ -814,9 +845,8 @@ class TemplatePanel(ctk.CTkFrame):
             self.bodies.append((body, t))
             row = ctk.CTkFrame(card, fg_color="transparent")
             row.pack(fill="x", padx=6, pady=6)
-            actions = [("Sao chép", "#1f6aa5", self.copy), ("Áp dụng", "#27ae60", self.apply)]
-            if not t.get("builtin_id"):
-                actions.extend((("Sửa", "#34495e", self.edit), ("Xóa", "#7f8c8d", self.remove)))
+            actions = [("Sao chép", "#1f6aa5", self.copy), ("Áp dụng", "#27ae60", self.apply),
+                       ("Sửa", "#34495e", self.edit), ("Xóa", "#7f8c8d", self.remove)]
             for text, color, cmd in actions:
                 ctk.CTkButton(row, text=text, width=52, height=26, fg_color=color, font=ctk.CTkFont(size=12),
                               command=lambda c=cmd, n=i: c(n)).pack(side="left", padx=2, expand=True, fill="x")
@@ -879,9 +909,61 @@ class TemplatePanel(ctk.CTkFrame):
                    on_save=lambda name, text: (t.update(name=name, text=text), self._save()))
 
     def remove(self, i: int):
-        if messagebox.askyesno("Xóa mẫu", f"Xóa mẫu \"{self.templates[i]['name']}\"?"):
+        note = "\n(Mẫu mặc định: muốn lấy lại thì bấm \"Khôi phục mẫu mặc định\")" if self.templates[i].get("builtin_id") else ""
+        if messagebox.askyesno("Xóa mẫu", f"Xóa mẫu \"{self.templates[i]['name']}\"?{note}"):
             del self.templates[i]
             self._save()
+
+
+class RandomPickDialog(ctk.CTkToplevel):
+    """Chọn những mẫu được phép random (tích ☑), rồi gán ngẫu nhiên trong các mẫu đó cho người nhận đã tích."""
+
+    def __init__(self, master, templates_list: list[dict], group: str, remembered: set[str] | None,
+                 tab: "AccountTab", on_ok):
+        super().__init__(master)
+        self.title("Random mẫu - chọn mẫu được dùng")
+        self.geometry("520x560")
+        self.transient(master.winfo_toplevel())
+        self.after(100, lambda: (self.grab_set(), self.lift()))
+        self.tab, self.on_ok = tab, on_ok
+        n = len(tab._selected_indices())
+        ctk.CTkLabel(self, text=f"Tích các mẫu muốn random cho {n} người nhận đã tích ☑ ở \"{tab.name}\".\n"
+                                "Mỗi người nhận sẽ được gán ngẫu nhiên 1 trong các mẫu đã tích.",
+                     justify="left", anchor="w").pack(fill="x", padx=15, pady=(12, 6))
+        box = ctk.CTkScrollableFrame(self)
+        box.pack(fill="both", expand=True, padx=15, pady=4)
+        self.vars: list[tuple[ctk.BooleanVar, dict]] = []
+        for key, title in templates.GROUPS.items():
+            items = [t for t in templates_list if t.get("group", "notice") == key]
+            if not items:
+                continue
+            ctk.CTkLabel(box, text=title, font=ctk.CTkFont(weight="bold"), anchor="w").pack(fill="x", pady=(8, 2))
+            for t in items:
+                on = t["name"] in remembered if remembered is not None else key == group
+                var = ctk.BooleanVar(value=on)
+                ctk.CTkCheckBox(box, text=t["name"], variable=var).pack(anchor="w", padx=10, pady=2)
+                self.vars.append((var, t))
+        row = ctk.CTkFrame(self, fg_color="transparent")
+        row.pack(fill="x", padx=15, pady=10)
+        ctk.CTkButton(row, text="Chọn hết", width=80, command=lambda: self._set_all(True)).pack(side="left")
+        ctk.CTkButton(row, text="Bỏ hết", width=80, fg_color="#7f8c8d", hover_color="#95a5a6",
+                      command=lambda: self._set_all(False)).pack(side="left", padx=6)
+        ctk.CTkButton(row, text="Hủy", width=80, fg_color="#7f8c8d", hover_color="#95a5a6",
+                      command=self.destroy).pack(side="right", padx=(6, 0))
+        ctk.CTkButton(row, text="🎲 Random", width=110, fg_color="#d35400", hover_color="#e67e22",
+                      command=self._ok).pack(side="right")
+
+    def _set_all(self, value: bool):
+        for var, _ in self.vars:
+            var.set(value)
+
+    def _ok(self):
+        chosen = [t for var, t in self.vars if var.get()]
+        if not chosen:
+            messagebox.showwarning("Cảnh báo", "Tích ít nhất 1 mẫu", parent=self)
+            return
+        self.destroy()
+        self.on_ok(self.tab, chosen)
 
 
 class LicenseWindow(ctk.CTk):

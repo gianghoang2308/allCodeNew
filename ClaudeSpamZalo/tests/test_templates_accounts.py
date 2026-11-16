@@ -16,7 +16,7 @@ def test_load_defaults_when_missing():
 
 
 def test_save_load_roundtrip_unicode():
-    items = [{"name": "Mẫu Ư", "text": "Chào {hoten}\nDòng 2"}]
+    items = templates.load() + [{"name": "Mẫu Ư", "text": "Chào {hoten}\nDòng 2"}]
     templates.save(items)
     loaded = templates.load()
     assert loaded[:len(templates.DEFAULT_TEMPLATES)] == templates.DEFAULT_TEMPLATES
@@ -31,9 +31,29 @@ def test_corrupt_or_wrong_type_falls_back():
     assert len(templates.load()) == len(templates.DEFAULT_TEMPLATES)
 
 
-def test_empty_list_is_respected():
-    templates.save([])
+def test_unchanged_defaults_roundtrip():
+    templates.save(templates.load())
     assert templates.load() == templates.DEFAULT_TEMPLATES
+
+
+def test_default_templates_can_be_deleted_and_restored():
+    templates.save([])   # xóa hết, kể cả mẫu mặc định
+    assert templates.load() == []
+    custom = {"name": "Riêng", "text": "x", "group": "notice"}
+    templates.save(templates.restore_defaults([custom]))
+    assert templates.load() == templates.DEFAULT_TEMPLATES + [custom]
+
+
+def test_default_template_can_be_edited():
+    items = templates.load()
+    del items[1]
+    items[0].update(name="Đã sửa", text="Nội dung mới {hoten}")
+    templates.save(items)
+    loaded = templates.load()
+    assert len(loaded) == len(templates.DEFAULT_TEMPLATES) - 1
+    assert loaded[0]["name"] == "Đã sửa" and loaded[0]["text"] == "Nội dung mới {hoten}"
+    assert loaded[0]["builtin_id"] == templates.DEFAULT_TEMPLATES[0]["builtin_id"]
+    assert templates.DEFAULT_TEMPLATES[1]["name"] not in [t["name"] for t in loaded]
 
 
 def test_default_templates_valid():

@@ -47,6 +47,9 @@ DEFAULT_HEADLESS = True   # gửi tin bằng trình duyệt chạy ẩn; tự hi
 DEFAULT_DELAY = 15        # giây giữa 2 tin
 MIN_DELAY = 5
 DELAY_JITTER = 5          # cộng thêm ngẫu nhiên 0..5 giây
+# Zalo không công bố giới hạn ký tự tin nhắn cá nhân -> chỉ cảnh báo mềm trong ô soạn tin.
+# Tin thực sự không gửi được sẽ bị zalo_client phát hiện (chữ còn nằm trong ô soạn) và báo lỗi.
+LONG_MESSAGE_CHARS = 2000
 DEFAULT_MAX_PER_HOUR = 30   # tối đa số tin gửi thành công trong 60 phút (mỗi tài khoản, sửa được trên GUI)
 RATE_WINDOW = 3600          # giây
 SEND_HISTORY_FILE = "send_history.json"   # mốc thời gian các tin đã gửi, nằm trong thư mục profile của tài khoản
