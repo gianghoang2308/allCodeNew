@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { api, fmtDate } from '../api.js'
 import Modal from '../Modal.jsx'
-import { useAutoLoad, useRefreshOnShow } from '../hooks.js'
+import { cacheGet, cacheSet, useAutoLoad, useRefreshOnShow } from '../hooks.js'
 
 export default function Customers({ active = true, onShowKeys }) {
-  const [rows, setRows] = useState(null)
+  const [rows, setRows] = useState(() => cacheGet('users') ?? null)
   const [filters, setFilters] = useState({ search: '', status: '' })
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null) // {} = tao moi
@@ -12,7 +12,9 @@ export default function Customers({ active = true, onShowKeys }) {
   const load = async () => {
     try {
       const qs = new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString()
-      setRows(await api.get(`/api/users?${qs}`))
+      const data = await api.get(`/api/users?${qs}`)
+      if (!qs) cacheSet('users', data)   // chi luu danh sach khong loc
+      setRows(data)
       setError('')
     } catch (err) {
       setError(err.message)

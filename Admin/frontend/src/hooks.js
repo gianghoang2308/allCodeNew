@@ -1,5 +1,18 @@
 import { useEffect, useRef } from 'react'
 
+// Luu tam du lieu da tai trong sessionStorage (mat khi dong tab trinh duyet, xoa khi dang xuat) -> bam F5 / mo lai
+// trang van hien ngay du lieu lan truoc, roi tai lai ngam de cap nhat.
+const PREFIX = 'admin_cache:'
+export const cacheGet = (key) => {
+  try { const v = sessionStorage.getItem(PREFIX + key); return v ? JSON.parse(v) : undefined } catch { return undefined }
+}
+export const cacheSet = (key, value) => {
+  try { sessionStorage.setItem(PREFIX + key, JSON.stringify(value)) } catch { /* day bo nho / bi chan: bo qua */ }
+}
+export const cacheClear = () => {
+  try { Object.keys(sessionStorage).filter((k) => k.startsWith(PREFIX)).forEach((k) => sessionStorage.removeItem(k)) } catch { /* bo qua */ }
+}
+
 // Tab duoc giu tren man hinh (an di khi chuyen tab) -> quay lai thi hien ngay du lieu cu,
 // dong thoi tai lai ngam de cap nhat (lan mount dau da co useAutoLoad tai rieng nen bo qua).
 export function useRefreshOnShow(active, load) {

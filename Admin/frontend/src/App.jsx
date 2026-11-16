@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, getToken, setToken, setUnauthorizedHandler } from './api.js'
+import { cacheClear, cacheGet, cacheSet } from './hooks.js'
 import Login from './pages/Login.jsx'
 import Licenses from './pages/Licenses.jsx'
 import Customers from './pages/Customers.jsx'
@@ -20,8 +21,11 @@ function takeResetToken() {
 const INITIAL_RESET_TOKEN = takeResetToken()
 
 export default function App() {
-  const [me, setMe] = useState(null)
-  const [loading, setLoading] = useState(!!getToken())
+  // F5: hien ngay giao dien bang thong tin admin lan truoc (sessionStorage), /api/auth/me kiem tra lai phia sau;
+  // token het han / bi thu hoi thi tu dang xuat nhu cu
+  const [me, setMeState] = useState(() => (getToken() ? cacheGet('me') ?? null : null))
+  const setMe = (m) => { if (m) cacheSet('me', m); setMeState(m) }
+  const [loading, setLoading] = useState(() => !!getToken() && !cacheGet('me'))
   const [tab, setTabState] = useState('licenses')
   // Tab da mo thi giu lai (chi an di) -> chuyen qua lai khong phai tai lai tu dau
   const [visited, setVisited] = useState({ licenses: true })
@@ -32,6 +36,7 @@ export default function App() {
   const [notice, setNotice] = useState('')
 
   const logout = () => {
+    cacheClear()   // khong de du lieu khach hang cua phien nay lai cho nguoi dang nhap sau
     setToken(null)
     setMe(null)
     setTabState('licenses')

@@ -1,20 +1,21 @@
 import { useEffect, useState } from 'react'
 import { api, fmtDate } from '../api.js'
 import Modal from '../Modal.jsx'
-import { useRefreshOnShow } from '../hooks.js'
+import { cacheGet, cacheSet, useRefreshOnShow } from '../hooks.js'
 import PasswordInput from '../PasswordInput.jsx'
 import PasswordRules, { passwordValid } from '../PasswordRules.jsx'
 
 const EMPTY = { username: '', password: '', email: '', full_name: '', is_superadmin: false }
 
 export default function Admins({ me, active = true }) {
-  const [rows, setRows] = useState([])
+  const [rows, setRows] = useState(() => cacheGet('admins') ?? [])
   const [form, setForm] = useState(EMPTY)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
   const [resetting, setResetting] = useState(null)
 
-  const load = () => api.get('/api/admins').then(setRows).catch((e) => setError(e.message))
+  const load = () => api.get('/api/admins').then((data) => { cacheSet('admins', data); setRows(data) })
+    .catch((e) => setError(e.message))
   useEffect(() => { load() }, [])
   useRefreshOnShow(active, load)
 

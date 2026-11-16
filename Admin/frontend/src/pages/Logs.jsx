@@ -1,17 +1,19 @@
 import { useEffect, useState } from 'react'
 import { api, EVENT_LABEL, PRODUCTS } from '../api.js'
 import { LogTable } from './Licenses.jsx'
-import { useAutoLoad, useRefreshOnShow } from '../hooks.js'
+import { cacheGet, cacheSet, useAutoLoad, useRefreshOnShow } from '../hooks.js'
 
 export default function Logs({ active = true }) {
-  const [logs, setLogs] = useState(null)
+  const [logs, setLogs] = useState(() => cacheGet('logs') ?? null)
   const [filters, setFilters] = useState({ search: '', product: '', event: '', success: '' })
   const [error, setError] = useState('')
 
   const load = async () => {
     try {
       const qs = new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString()
-      setLogs(await api.get(`/api/logs?${qs}`))
+      const data = await api.get(`/api/logs?${qs}`)
+      if (!qs) cacheSet('logs', data)   // chi luu danh sach khong loc
+      setLogs(data)
       setError('')
     } catch (err) {
       setError(err.message)

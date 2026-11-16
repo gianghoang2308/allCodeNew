@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useAutoLoad, useRefreshOnShow } from '../hooks.js'
+import { cacheGet, cacheSet, useAutoLoad, useRefreshOnShow } from '../hooks.js'
 import {
   api, copy, daysLeft, DURATIONS, EVENT_LABEL, fmtDate, fromLocalInput, isSingleMachine, PLAN_LABEL, PLANS,
   PRODUCT_LABEL, PRODUCTS, toLocalInput,
@@ -33,8 +33,9 @@ export function ProductBadge({ product }) {
 }
 
 export default function Licenses({ me, active = true, userFilter, clearUserFilter }) {
-  const [rows, setRows] = useState(null)
-  const [stats, setStats] = useState(null)
+  // Mo trang: hien ngay du lieu lan truoc (neu co) cua tool Zalo khong loc, roi tai lai ngam
+  const [rows, setRows] = useState(() => cacheGet('lic:product=zalo')?.rows ?? null)
+  const [stats, setStats] = useState(() => cacheGet('lic:product=zalo')?.stats ?? null)
   const [product, setProductState] = useState('zalo') // moi tab = 1 tool: zalo | sms | email
   const [filters, setFilters] = useState({ search: '', plan: '', status: '' })
   const [error, setError] = useState('')
@@ -49,7 +50,7 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
 
   const setProduct = (p) => {
     if (p === product) return
-    const hit = cache.current[qs(p)]
+    const hit = cache.current[qs(p)] ?? cacheGet('lic:' + qs(p))
     setRows(hit?.rows ?? null)
     setStats(hit?.stats ?? null)
     setProductState(p)
@@ -64,6 +65,8 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
         api.get(`/api/licenses/stats?product=${product}`),
       ])
       cache.current[key] = { rows: list, stats: st }
+      cacheSet('lic:' + key, cache.current[key])
+      prefetchOtherTools()
       if (latest.current !== key) return
       setRows(list)
       setStats(st)
@@ -73,6 +76,23 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
     }
   }
   useRefreshOnShow(active, load)
+
+  // Tai ngam san cac tool con lai (SMS, Email...) 1 lan sau lan tai dau -> bam doi tool la co ngay
+  const prefetched = useRef(false)
+  function prefetchOtherTools() {
+    if (prefetched.current || filters.search || filters.plan || filters.status || userFilter) return
+    prefetched.current = true
+    PRODUCTS.map(([p]) => p).filter((p) => p !== product).forEach((p) => {
+      const key = qs(p)
+      Promise.all([api.get(`/api/licenses?${key}`), api.get(`/api/licenses/stats?product=${p}`)])
+        .then(([list, st]) => {
+          if (cache.current[key]) return   // nguoi dung da tu mo tool nay, co du lieu moi hon
+          cache.current[key] = { rows: list, stats: st }
+          cacheSet('lic:' + key, cache.current[key])
+        })
+        .catch(() => { /* tai ngam loi: khi bam vao tool se tai binh thuong */ })
+    })
+  }
 
   useAutoLoad(load, [filters, userFilter, product], filters.search)
 
