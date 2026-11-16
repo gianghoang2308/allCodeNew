@@ -1,13 +1,14 @@
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from . import config
 from .database import Base, SessionLocal, engine
@@ -59,10 +60,30 @@ app.include_router(licenses.router)
 app.include_router(licenses.logs_router)
 
 
+@app.middleware("http")
+async def server_timing(request: Request, call_next):
+    """Header Server-Timing: thoi gian server xu ly (xem trong DevTools > Network > Timing) de biet cham o server
+    hay o duong mang."""
+    start = time.perf_counter()
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Server-Timing"] = f"app;dur={(time.perf_counter() - start) * 1000:.1f}"
+    return response
+
+
 # HEAD: health check / proxy cua host hay goi HEAD -> khong duoc tra 405
 @app.api_route("/api/health", methods=["GET", "HEAD"])
-def health():
-    return {"ok": True}
+def health(db: int = 0):
+    """?db=1: do thoi gian 1 vong goi tu server toi database (SELECT 1, 3 lan) - khong tra du lieu nao."""
+    if not db:
+        return {"ok": True}
+    samples = []
+    with engine.connect() as conn:
+        for _ in range(3):
+            t = time.perf_counter()
+            conn.execute(text("SELECT 1"))
+            samples.append(round((time.perf_counter() - t) * 1000, 1))
+    return {"ok": True, "db_roundtrip_ms": samples}
 
 
 # Deploy 1 container (Dockerfile): backend phuc vu luon trang React da build -> cung domain, khong can CORS.

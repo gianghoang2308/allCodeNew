@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useRefreshOnShow } from '../hooks.js'
+import { useAutoLoad, useRefreshOnShow } from '../hooks.js'
 import {
   api, copy, daysLeft, DURATIONS, EVENT_LABEL, fmtDate, fromLocalInput, isSingleMachine, PLAN_LABEL, PLANS,
   PRODUCT_LABEL, PRODUCTS, toLocalInput,
@@ -74,10 +74,7 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
   }
   useRefreshOnShow(active, load)
 
-  useEffect(() => {
-    const t = setTimeout(load, 250)
-    return () => clearTimeout(t)
-  }, [filters, userFilter, product])
+  useAutoLoad(load, [filters, userFilter, product], filters.search)
 
   const act = async (fn, confirmMsg) => {
     if (confirmMsg && !confirm(confirmMsg)) return
