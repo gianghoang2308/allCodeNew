@@ -247,7 +247,6 @@ fun MainScreen(
         if (q.isEmpty()) rows else rows.filter { Tpl.norm("${it.phone} ${it.name} ${it.case} ${it.status} ${it.template}").contains(q) }
     }
     val selectedCount = rows.count { it.selected }
-    val selectedParts = rows.filter { it.selected }.sumOf { Tpl.smsInfo(it.rendered).parts }
 
     Scaffold(
         topBar = {
@@ -294,8 +293,9 @@ fun MainScreen(
                         OutlinedButton(onClick = { pickRandom = true }, enabled = !sending && rows.isNotEmpty(),
                             contentPadding = PaddingValues(horizontal = 10.dp)) { Text("🎲 Random") }
                         Spacer(Modifier.weight(1f))
-                        Text("Gửi không dấu (tối đa 1 SMS)", fontSize = 13.sp)
-                        Switch(checked = true, onCheckedChange = null, enabled = false)
+                        Text("Gửi không dấu", fontSize = 13.sp)
+                        // Bật/tắt áp cho tất cả các dòng; tin dài tự chia nhiều SMS
+                        Switch(checked = noAccent, onCheckedChange = { AppState.setNoAccent(it) }, enabled = !sending)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
@@ -325,7 +325,7 @@ fun MainScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = RED)) { Text("Dừng gửi") }
                     } else {
                         Button(onClick = { startSend() }, enabled = selectedCount > 0, modifier = Modifier.fillMaxWidth()) {
-                            Text("Gửi SMS ($selectedCount người · $selectedParts tin)")
+                            Text("Gửi SMS ($selectedCount người)")
                         }
                     }
                 }
@@ -474,7 +474,10 @@ private fun CustomerCard(c: Customer, enabled: Boolean, onToggle: (Boolean) -> U
                     if (c.amount.isNotEmpty()) append(" · ${c.amount}đ")
                 }, fontSize = 12.sp, color = Color.DarkGray)
                 if (c.template.isNotEmpty()) Text("Mẫu: ${c.template}", fontSize = 12.sp, color = BLUE)
-                if (c.rendered.isNotEmpty()) Text(c.rendered, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (c.rendered.isNotEmpty()) {
+                    Text(c.rendered, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(Tpl.smsInfoText(c.rendered), fontSize = 11.sp, color = if (Tpl.overOneSms(c.rendered)) AMBER else Color.Gray)
+                }
                 if (c.error.isNotEmpty()) Text("⚠ ${c.error}", fontSize = 12.sp, color = AMBER)
                 if (c.status !in Status.SUCCESS && c.status != Status.WAITING && c.status != Status.SENDING)
                     Text("Lý do: " + listOf(c.status, c.detail).filter { it.isNotEmpty() }.joinToString(" · "), fontSize = 11.sp, color = RED)
@@ -509,11 +512,9 @@ fun MessageDialog(
     val chips by AppState.chips.collectAsState()
     val templates by AppState.templates.collectAsState()
     val noAccent by AppState.noAccent.collectAsState()
-    var confirmLong by remember { mutableStateOf(false) }   // đã cảnh báo "có thể thành nhiều tin", bấm Lưu lần nữa để lưu
 
     val resolve: (String) -> String? = { n -> customer?.value(n) ?: if (customer == null) Tpl.sampleValue(n) else null }
     val preview = Tpl.renderMessage(tf.text.trim(), resolve, noAccent)
-    val (worstChars, worstParts) = Tpl.worstCaseInfo(tf.text.trim())
 
     fun insert(s: String) {
         val sel = tf.selection
@@ -545,14 +546,13 @@ fun MessageDialog(
                     }
                     Text(Tpl.PLACEHOLDER_HINT, fontSize = 11.sp, color = Color.Gray)
                 }
-                OutlinedTextField(value = tf, onValueChange = { tf = it; confirmLong = false }, readOnly = readOnly, label = { Text("Nội dung") },
+                OutlinedTextField(value = tf, onValueChange = { tf = it }, readOnly = readOnly, label = { Text("Nội dung") },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Tin gửi đi: " + Tpl.smsInfoText(preview), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text(Tpl.smsInfoText(preview), fontSize = 12.sp, modifier = Modifier.weight(1f),
+                        color = if (Tpl.overOneSms(preview)) AMBER else Color.Gray)
                     if (!readOnly) TextButton(onClick = { tf = TextFieldValue(Tpl.removeAccents(tf.text)) }) { Text("Bỏ dấu") }
                 }
-                Text("Tên/số tiền dài nhất: $worstChars/160 ký tự" + if (worstParts > 1) " = $worstParts TIN, nên rút gọn" else "",
-                    fontSize = 12.sp, color = if (worstParts > 1) AMBER else Color.Gray)
                 val missing = Tpl.unresolved(tf.text, resolve)
                 if (missing.isNotEmpty()) Text("File không có cột: " + missing.joinToString(", "), fontSize = 12.sp, color = RED)
                 Text(if (customer == null) "Xem trước (dữ liệu mẫu):" else "Xem trước:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -565,12 +565,6 @@ fun MessageDialog(
             if (!readOnly) TextButton(onClick = {
                 val text = tf.text.trim()
                 if (text.isEmpty() || (initialName != null && name.isBlank())) { warn = "Chưa nhập đủ nội dung"; return@TextButton }
-                val (wc, wp) = Tpl.worstCaseInfo(text)
-                if (wp > 1 && !confirmLong) {
-                    confirmLong = true
-                    warn = "Với khách tên dài / số tiền lớn, tin này dài tới $wc ký tự = $wp tin (tính cước gấp $wp lần). Bấm Lưu lần nữa để vẫn lưu."
-                    return@TextButton
-                }
                 if (!onSave(name.trim(), text, picked)) warn = "Tên mẫu đã tồn tại"
             }) { Text("Lưu") }
         },
@@ -582,8 +576,10 @@ fun MessageDialog(
 private fun TemplatePickDialog(title: String, onDismiss: () -> Unit, onPick: (Template) -> Unit) {
     val all by AppState.templates.collectAsState()
     val group by AppState.currentGroup.collectAsState()
-    val templates = all.filter { it.group == group }
+    val templates = all.indices.filter { all[it].group == group }
     var adding by remember { mutableStateOf(false) }
+    var editIndex by remember { mutableStateOf<Int?>(null) }
+    var deleteIndex by remember { mutableStateOf<Int?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontSize = 18.sp) },
@@ -591,10 +587,15 @@ private fun TemplatePickDialog(title: String, onDismiss: () -> Unit, onPick: (Te
             Column {
             GroupTabs(all)
             LazyColumn {
-                items(templates) { t ->
-                    Column(Modifier.fillMaxWidth().clickable { onPick(t) }.padding(vertical = 10.dp)) {
-                        Text(t.name, fontWeight = FontWeight.SemiBold)
-                        Text(t.text, fontSize = 12.sp, color = Color.Gray, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                items(templates) { i ->
+                    val t = all[i]
+                    Row(Modifier.fillMaxWidth().clickable { onPick(t) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                            Text(t.name, fontWeight = FontWeight.SemiBold)
+                            Text(t.text, fontSize = 12.sp, color = Color.Gray, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        TextButton(onClick = { editIndex = i }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Sửa") }
+                        TextButton(onClick = { deleteIndex = i }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Xóa", color = RED) }
                     }
                     HorizontalDivider()
                 }
@@ -605,6 +606,29 @@ private fun TemplatePickDialog(title: String, onDismiss: () -> Unit, onPick: (Te
         dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } },
     )
     if (adding) NewTemplateDialog(onDismiss = { adding = false })
+    editIndex?.let { i ->
+        all.getOrNull(i)?.let { t ->
+            MessageDialog(
+                title = "Sửa mẫu",
+                initialName = t.name,
+                initialText = t.text,
+                customer = AppState.rows.value.firstOrNull { it.selected },
+                onDismiss = { editIndex = null },
+                onSave = { name, text, _ -> AppState.putTemplate(i, t.copy(name = name, text = text)).also { if (it) editIndex = null } },
+            )
+        } ?: run { editIndex = null }
+    }
+    deleteIndex?.let { i ->
+        AlertDialog(
+            onDismissRequest = { deleteIndex = null },
+            title = { Text("Xóa mẫu") },
+            text = { Text("Xóa mẫu \"${all.getOrNull(i)?.name}\"?") },
+            confirmButton = {
+                TextButton(onClick = { AppState.saveTemplates(all.filterIndexed { j, _ -> j != i }); deleteIndex = null }) { Text("Xóa", color = RED) }
+            },
+            dismissButton = { TextButton(onClick = { deleteIndex = null }) { Text("Hủy") } },
+        )
+    }
 }
 
 /** Popup "Thêm mới" mẫu vào tab nhóm đang mở; lưu xong mẫu hiện ngay trong danh sách. */
@@ -686,20 +710,16 @@ private fun TemplatesScreen(onBack: () -> Unit, onPopup: (Popup) -> Unit) {
             }
             items(templates.indices.filter { templates[it].group == group }) { i ->
                 val t = templates[i]
-                val (worstChars, worstParts) = Tpl.worstCaseInfo(t.text)
-                Card(Modifier.fillMaxWidth().clickable(enabled = !t.builtin) { editIndex = i }) {
+                Card(Modifier.fillMaxWidth().clickable { editIndex = i }) {
                     Column(Modifier.padding(12.dp)) {
                         Text(t.name, fontWeight = FontWeight.SemiBold)
                         Text(t.text, fontSize = 13.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                         Text(Tpl.smsInfoText(Tpl.renderMessage(t.text, value = { n -> sample?.value(n) ?: Tpl.sampleValue(n) },
                             noAccent = noAccent)), fontSize = 11.sp, color = Color.Gray)
-                        if (worstParts > 1) Text("⚠ Tên/số tiền dài nhất: $worstChars ký tự = $worstParts tin", fontSize = 11.sp, color = AMBER)
                         Row {
                             Spacer(Modifier.weight(1f))
-                            if (!t.builtin) {
-                                TextButton(onClick = { editIndex = i }) { Text("Sửa") }
-                                TextButton(onClick = { deleteIndex = i }) { Text("Xóa", color = RED) }
-                            }
+                            TextButton(onClick = { editIndex = i }) { Text("Sửa") }
+                            TextButton(onClick = { deleteIndex = i }) { Text("Xóa", color = RED) }
                         }
                     }
                 }

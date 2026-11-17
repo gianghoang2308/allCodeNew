@@ -158,19 +158,32 @@ object Tpl {
         return java.time.LocalDate.now().minusDays(d.toLong()).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
     }
 
-    fun autoTemplate(templates: List<Template>, days: Int?): Template? =
-        autoTemplateNames(days).firstNotNullOfOrNull { findTemplate(templates, it) }
+    /** Mẫu tự gán theo số ngày quá hạn; mẫu mặc định đã bị sửa tên / xóa thì lấy mẫu đầu tiên cùng nhóm. */
+    fun autoTemplate(templates: List<Template>, days: Int?): Template? {
+        if (days == null) return null
+        val group = if (days <= 10) "notice" else if (days <= 30) "request" else "warning"
+        return autoTemplateNames(days).firstNotNullOfOrNull { findTemplate(templates, it) }
+            ?: templates.firstOrNull { it.group == group }
+    }
 
     fun findTemplate(templates: List<Template>, name: String?): Template? {
         val n = norm(name)
         return if (n.isEmpty()) null else templates.firstOrNull { norm(it.name) == n }
     }
 
+    /** Số ký tự tối đa của 1 SMS: 160 (không dấu) / 70 (có dấu). */
+    fun smsLimit(i: SmsInfo) = if (i.unicode) 70 else 160
+
+    /** Bộ đếm "5/160 ký tự · còn 155 ký tự là đủ 1 SMS" hoặc "1114/160 ký tự · đã vượt 1 SMS". Chỉ để báo, không chặn gửi. */
     fun smsInfoText(text: String): String {
         val i = smsInfo(text)
-        val kind = if (i.unicode) "có dấu: 70 ký tự/tin" else "không dấu: 160 ký tự/tin"
-        return "${i.length} ký tự · ${i.parts} tin ($kind)"
+        val limit = smsLimit(i)
+        val kind = if (i.unicode) "có dấu" else "không dấu"
+        return if (i.length <= limit) "${i.length}/$limit ký tự ($kind) · còn ${limit - i.length} ký tự là đủ 1 SMS"
+        else "${i.length}/$limit ký tự ($kind) · đã vượt 1 SMS"
     }
+
+    fun overOneSms(text: String) = smsInfo(text).let { it.length > smsLimit(it) }
 
     /**
      * Danh sách mẫu đọc từ file. File bản cũ (chưa có "group" ở mẫu nào): thêm 1 lần các mẫu 1 tin mới còn thiếu;
@@ -181,9 +194,10 @@ object Tpl {
     fun mergeLoaded(items: List<Template>, anyGroup: Boolean): List<Template> =
         DEFAULT_TEMPLATES + items.filter { it.name !in LEGACY_DEFAULT_NAMES && findTemplate(DEFAULT_TEMPLATES, it.name) == null }
 
-    /** (số ký tự, số tin) của mẫu khi điền giá trị dài nhất, gửi GSM-7 không dấu. */
-    fun worstCaseInfo(text: String): Pair<Int, Int> {
-        val filled = removeAccents(fill(text) { n -> WORST_VALUES[fieldFor(n) ?: ""] ?: WORST_OTHER })
+    /** (số ký tự, số tin) của mẫu khi điền giá trị dài nhất. */
+    fun worstCaseInfo(text: String, noAccent: Boolean = true): Pair<Int, Int> {
+        val raw = fill(text) { n -> WORST_VALUES[fieldFor(n) ?: ""] ?: WORST_OTHER }
+        val filled = if (noAccent) removeAccents(raw) else raw
         val i = smsInfo(filled)
         return i.length to i.parts
     }

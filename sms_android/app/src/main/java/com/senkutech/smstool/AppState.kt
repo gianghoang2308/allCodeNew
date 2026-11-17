@@ -78,7 +78,8 @@ object AppState {
     val templates = MutableStateFlow<List<Template>>(emptyList())
     /** Tab mẫu đang mở ("normal" / "strict"): random chỉ lấy mẫu trong tab này, thêm mẫu thì vào nhóm này. */
     val currentGroup = MutableStateFlow(Tpl.DEFAULT_GROUP)
-    val noAccent = MutableStateFlow(false)
+    /** Gửi không dấu (mặc định bật). Tắt -> gửi có dấu, tin dài tự chia nhiều SMS. */
+    val noAccent = MutableStateFlow(true)
     val sending = MutableStateFlow(false)
     val progress = MutableStateFlow(0 to 0)            // (đã xử lý, tổng)
     val finishedSummary = MutableStateFlow<String?>(null)
@@ -91,7 +92,7 @@ object AppState {
     fun init(context: Context) {
         if (::ctx.isInitialized) return
         ctx = context.applicationContext
-        noAccent.value = true
+        noAccent.value = prefs.getBoolean("no_accent", true)
         templates.value = loadTemplates()
         // Đọc danh sách đã lưu ở luồng nền (file lớn không làm đơ lúc mở app), xong mới bắt đầu theo dõi để lưu
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -154,9 +155,9 @@ object AppState {
         set(v) = prefs.edit().putInt("sim", v).apply()
 
     fun setNoAccent(value: Boolean) {
-        noAccent.value = true
-        prefs.edit().putBoolean("no_accent", true).apply()
-        rows.update { it.map(::check) }
+        noAccent.value = value
+        prefs.edit().putBoolean("no_accent", value).apply()
+        rows.update { it.map(::check) }   // áp cho tất cả các dòng
     }
 
     // ---------------- Excel ----------------
@@ -236,7 +237,7 @@ object AppState {
             result.count { it.message.isEmpty() }, result.count { it.error.isNotEmpty() })
     }
 
-    fun render(c: Customer, text: String = c.message): String = Tpl.renderMessage(text, c::value, noAccent = true)
+    fun render(c: Customer, text: String = c.message): String = Tpl.renderMessage(text, c::value, noAccent = noAccent.value)
 
     /** Tính lại nội dung gửi + lỗi của 1 dòng. */
     fun check(c: Customer): Customer {
@@ -251,8 +252,7 @@ object AppState {
         if (missing.isNotEmpty()) problems += "Không có cột: " + missing.joinToString(", ")
         val empty = Tpl.missingValues(c.message, c::value).filterNot { it in missing }
         if (empty.isNotEmpty()) problems += "Thiếu dữ liệu: " + empty.joinToString(", ")
-        val info = Tpl.smsInfo(rendered)
-        if (info.parts > 1) problems += "Vượt giới hạn 1 SMS (${info.length} ký tự)"
+        // Tin dài không còn bị chặn: SendService tự chia thành nhiều SMS (sendMultipartTextMessage)
         return c.copy(rendered = rendered, error = problems.joinToString("; "))
     }
 
@@ -286,29 +286,44 @@ object AppState {
         val objs = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
         val items = objs.filter { it.has("name") && it.has("text") }
             .map { Template(it.getString("name"), it.getString("text"), Tpl.groupOf(it.optString("group", ""))) }
-        Tpl.mergeLoaded(items, objs.any { it.has("group") })
+        // Đã lưu bằng bản cho sửa/xóa cả mẫu có sẵn: file là danh sách đầy đủ, không tự thêm lại mẫu mặc định đã xóa
+        if (prefs.getBoolean(TEMPLATES_FULL, false)) items else Tpl.mergeLoaded(items, objs.any { it.has("group") })
     } catch (e: Exception) {
         Tpl.DEFAULT_TEMPLATES
     }
 
-    /** Thêm mẫu (index = null) hoặc thay mẫu thứ index. false nếu trùng tên với mẫu khác (không lưu). */
+    /** Thêm mẫu (index = null) hoặc sửa thẳng mẫu thứ index (kể cả mẫu có sẵn). false nếu trùng tên với mẫu khác (không lưu). */
     fun putTemplate(index: Int?, t: Template): Boolean {
         val list = templates.value.toMutableList()
         val i = index?.takeIf { it in list.indices }
-        if (i != null && list[i].builtin) return false
         if (list.withIndex().any { (j, x) -> j != i && Tpl.norm(x.name) == Tpl.norm(t.name) }) return false
-        if (i == null) list.add(t) else list[i] = t
+        val old = i?.let { list[it] }
+        if (i == null) list.add(t.copy(builtin = false)) else list[i] = t.copy(builtin = false)
         saveTemplates(list)
+        // Sửa mẫu cũ -> các khách đang dùng mẫu đó cũng đổi theo nội dung mới (dòng đã sửa riêng thì giữ nguyên)
+        if (old != null) {
+            val auto = " (tự động)"
+            rows.update { rs -> rs.map { c ->
+                val base = c.template.removeSuffix(auto)
+                if (Tpl.norm(base) == Tpl.norm(old.name) && c.message == old.text)
+                    check(c.copy(message = t.text, template = t.name + if (c.template.endsWith(auto)) auto else ""))
+                else c
+            } }
+        }
         return true
     }
 
+    private const val TEMPLATES_FULL = "templates_full"
+
+    /** Lưu toàn bộ danh sách mẫu (cả mẫu có sẵn đã sửa); mẫu đã xóa không tự hiện lại. */
     fun saveTemplates(list: List<Template>) {
         templates.value = list
         val arr = JSONArray()
-        list.filterNot { it.builtin }.forEach { arr.put(JSONObject().put("name", it.name).put("text", it.text).put("group", it.group)) }
+        list.forEach { arr.put(JSONObject().put("name", it.name).put("text", it.text).put("group", it.group)) }
         val tmp = File(templatesFile.path + ".tmp")
         tmp.writeText(arr.toString(2))
         tmp.renameTo(templatesFile)
+        prefs.edit().putBoolean(TEMPLATES_FULL, true).apply()
     }
 
     // ---------------- Theo dõi tin đang gửi ----------------
