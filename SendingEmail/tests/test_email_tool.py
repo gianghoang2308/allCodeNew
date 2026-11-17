@@ -321,3 +321,31 @@ def test_thank_you_templates_removed(monkeypatch, tmp_path):
 def test_format_money_keeps_preformatted_thousands():
     assert et.format_money("2000000.0") == "2.000.000"
     assert et.format_money("500.000") == "500.000"   # ô chữ đã định dạng, không phải 500.0
+
+
+def test_tick_untick_before_and_after_send(smtp):
+    """Giống Zalo: lần 1 bỏ tích A -> không gửi A; gửi xong tự bỏ tích; lần 2 tích lại A -> gửi A;
+    tích lại dòng đã gửi -> gửi lại được; dòng thất bại vẫn giữ tích."""
+    smtp["plans"] = [[None, smtplib.SMTPRecipientsRefused({"k2@x.com": (550, b"no")})], None, None]
+    rows = make_rows(3)
+    rows[0]["selected"] = False                       # lần 1: bỏ tích A
+    app.EmailAppPro.process_sending(fake_app(rows), app.eligible_email_rows(rows), 0)
+    assert [m["To"] for m in smtp["log"]] == ["k1@x.com"]          # A không bị gửi
+    assert [r["status"] for r in rows] == ["Chưa gửi", "Thành công", "Thất bại"]
+    assert [r["selected"] for r in rows] == [False, False, True]   # gửi OK bỏ tích, dòng lỗi giữ tích
+
+    rows[0]["selected"], rows[2]["selected"] = True, False         # lần 2: tích A, bỏ tích dòng lỗi
+    app.EmailAppPro.process_sending(fake_app(rows), app.eligible_email_rows(rows), 0)
+    assert smtp["log"][-1]["To"] == "k0@x.com" and len(smtp["log"]) == 2
+
+    rows[1]["selected"] = True                                     # lần 3: tích lại dòng đã gửi -> gửi lại
+    assert app.eligible_email_rows(rows) == [rows[1]]
+    app.EmailAppPro.process_sending(fake_app(rows), app.eligible_email_rows(rows), 0)
+    assert smtp["log"][-1]["To"] == "k1@x.com" and not rows[1]["selected"]
+
+
+def test_disconnect_during_send_unticks(smtp):
+    smtp["plans"] = [[None, smtplib.SMTPServerDisconnected("closed")], None]
+    rows = make_rows(3)
+    app.EmailAppPro.process_sending(fake_app(rows), rows, 0)
+    assert rows[1]["status"] == "Thất bại" and not rows[1]["selected"]

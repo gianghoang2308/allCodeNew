@@ -42,8 +42,8 @@ LICENSE_BOX_COLOR = "#14532d"   # màu ô bản quyền trước khi biết hạ
 def eligible_email_rows(rows):
     return [
         row for row in rows
+        # Giống Zalo: gửi mọi dòng đang tích (tích lại dòng đã gửi = gửi lại). Gửi xong tự bỏ tích nên không gửi trùng.
         if row.get("selected") and EMAIL_RE.match(row.get("email", ""))
-        and row.get("status") != "Thành công"
     ]
 
 
@@ -893,7 +893,7 @@ class EmailAppPro(ctk.CTk):
         if not to_send:
             messagebox.showinfo(
                 "Thông báo",
-                "Chưa chọn email nào để gửi (hoặc các email đã chọn sai định dạng / đã gửi thành công).",
+                "Chưa tích ☑ email nào để gửi (hoặc các email đã tích sai định dạng).",
             )
             return
         no_tpl = [r for r in to_send if not r["tpl"]]
@@ -977,10 +977,12 @@ class EmailAppPro(ctk.CTk):
                     msg.add_alternative(et.render_html(r["tpl"], resolve), subtype="html")
                     server.send_message(msg)
                     r["status"] = "Thành công"
+                    r["selected"] = False   # gửi xong tự bỏ tích -> bấm Gửi lần nữa không gửi trùng
                 except smtplib.SMTPServerDisconnected:
                     # Mất kết nối NGAY LÚC gửi: có thể Gmail đã nhận thư rồi mới ngắt -> KHÔNG tự gửi lại (tránh khách
                     # nhận 2 thư). Đánh Thất bại để người dùng tự xem lại; thư sau sẽ kết nối lại ở đầu vòng lặp.
                     r["status"] = "Thất bại"
+                    r["selected"] = False   # có thể đã gửi rồi -> bỏ tích, người dùng xem Gmail rồi tự tích lại nếu cần
                     server.close()
                     server = None
                 except Exception:
