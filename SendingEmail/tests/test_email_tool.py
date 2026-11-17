@@ -290,9 +290,21 @@ def test_gui_smoke_withdrawn(monkeypatch, tmp_path):
         w.tree.selection_set("0")
         w.update()
         tpl = next(t for t in w.template_panel.templates if t["name"] == "Thông báo khoản vay")
-        w.apply_template(tpl)
-        assert w.data_rows[0]["tpl"]["name"] == "Thông báo khoản vay"
-        assert w.tree.selection() == ("1",)   # chuyển sang khách kế tiếp
+        w.data_rows[2]["selected"] = False
+        w.apply_template(tpl)   # click 1 dòng rồi Áp dụng -> áp cho toàn bộ dòng (kể cả dòng bỏ tích)
+        assert [r["tpl"]["name"] for r in w.data_rows] == ["Thông báo khoản vay"] * 3
+        assert all(w.tree.set(str(i), "mau") == "Thông báo khoản vay" for i in range(3))
+        # Xóa được mẫu có sẵn (có nút Xóa), khôi phục lại được
+        panel = w.template_panel
+        n_before = len(panel.templates)
+        builtin = next(i for i, t in enumerate(panel.templates) if t.get("builtin_id") and t["group"] == "notice")
+        name = panel.templates[builtin]["name"]
+        panel.remove(builtin)
+        assert len(panel.templates) == n_before - 1 and name not in [t["name"] for t in et.load()]
+        assert panel.btn_restore.winfo_manager() == "pack"
+        panel.restore()
+        assert len(panel.templates) == n_before and name in [t["name"] for t in et.load()]
+        assert panel.btn_restore.winfo_manager() == ""
         w.search_var.set("k2@")
         assert w.tree.get_children() == ("2",)
         # xuất Excel vào file đang bị khóa -> báo lỗi, không văng exception
@@ -368,3 +380,16 @@ def test_exported_file_reimports_with_stt():
     data, _, _ = app.parse_excel_rows([["STT", "Email", "Họ tên"], [5, "a@b.co", "A"]], TPLS)
     again, _, _ = app.parse_excel_rows(app.export_rows(data), TPLS)
     assert again[0]["stt"] == "5" and again[0]["email"] == "a@b.co" and again[0]["hoten"] == "A"
+
+
+def test_delete_builtin_template_persists(monkeypatch, tmp_path):
+    monkeypatch.setattr(et, "TEMPLATES_FILE", tmp_path / "t.json")
+    tpls = et.load()
+    gone = tpls[0]
+    custom = {"name": "Riêng", "subject": "s", "text": "x", "html": False, "group": "notice"}
+    et.save([t for t in tpls if t is not gone] + [custom])
+    loaded = et.load()
+    assert gone["name"] not in [t["name"] for t in loaded] and "Riêng" in [t["name"] for t in loaded]
+    assert et.deleted_builtins(loaded) == [gone["builtin_id"]]
+    restored = et.restore_builtins(loaded)
+    assert len(restored) == len(et.DEFAULT_TEMPLATES) + 1 and et.deleted_builtins(restored) == []

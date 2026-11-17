@@ -307,6 +307,8 @@ def load() -> list[dict]:
         return _defaults()
     if not isinstance(data, list):
         return _defaults()
+    # Mẫu có sẵn đã bị người dùng xóa: lưu dạng {"deleted_builtin": id} (bản cũ đọc file sẽ tự bỏ qua dòng này)
+    hidden = {item["deleted_builtin"] for item in data if isinstance(item, dict) and item.get("deleted_builtin")}
     custom = []
     for item in data:
         if not isinstance(item, dict) or not isinstance(item.get("name"), str) \
@@ -319,12 +321,24 @@ def load() -> list[dict]:
                            and item["group"] in GROUPS else "notice"})
         elif "body" in item:
             custom.append({**_from_legacy(item), "group": "notice"})
-    return _defaults() + custom
+    return [t for t in _defaults() if t["builtin_id"] not in hidden] + custom
+
+
+def deleted_builtins(templates: list[dict]) -> list[str]:
+    """Id các mẫu có sẵn không còn trong danh sách (người dùng đã xóa)."""
+    kept = {t.get("builtin_id") for t in templates}
+    return [t["builtin_id"] for t in DEFAULT_TEMPLATES if t["builtin_id"] not in kept]
+
+
+def restore_builtins(templates: list[dict]) -> list[dict]:
+    """Đưa lại các mẫu có sẵn đã xóa (giữ nguyên mẫu tự nhập)."""
+    return _defaults() + [t for t in templates if not t.get("builtin_id")]
 
 
 def save(templates: list[dict]) -> None:
     APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
     tmp = TEMPLATES_FILE.with_suffix(".tmp")
     custom = [{k: v for k, v in t.items() if k != "builtin_id"} for t in templates if not t.get("builtin_id")]
+    custom += [{"deleted_builtin": i} for i in deleted_builtins(templates)]
     tmp.write_text(json.dumps(custom, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, TEMPLATES_FILE)

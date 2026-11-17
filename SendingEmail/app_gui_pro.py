@@ -336,7 +336,7 @@ class EmailTextDialog(ctk.CTkToplevel):
 
 
 class TemplatePanel(ctk.CTkFrame):
-    """Cột phải: mẫu email - sao chép, áp dụng cho khách đang chọn, random, thêm/sửa/xóa."""
+    """Cột phải: mẫu email - sao chép, áp dụng cho toàn bộ dòng, random, thêm/sửa/xóa (xóa được cả mẫu có sẵn)."""
 
     def __init__(self, master, app: "EmailAppPro"):
         super().__init__(master, width=320)
@@ -368,7 +368,10 @@ class TemplatePanel(ctk.CTkFrame):
         ctk.CTkButton(self, text="🎲 Random mẫu cho người nhận", fg_color="#d35400", hover_color="#e67e22",
                       command=lambda: self.app.random_templates(
                           [t for t in self.templates if t.get("group", "notice") == self.group])
-                      ).pack(fill="x", padx=10, pady=(4, 10))
+                      ).pack(fill="x", padx=10, pady=(4, 4))
+        # Chỉ hiện khi đã xóa bớt mẫu có sẵn
+        self.btn_restore = ctk.CTkButton(self, text="↺ Khôi phục mẫu có sẵn đã xóa", fg_color="#7f8c8d",
+                                         hover_color="#95a5a6", command=self.restore)
         self.render()
 
     def set_group(self, key: str):
@@ -397,10 +400,15 @@ class TemplatePanel(ctk.CTkFrame):
             row.pack(fill="x", padx=6, pady=6)
             actions = [("Sao chép", "#1f6aa5", self.copy), ("Áp dụng", "#27ae60", self.apply)]
             if not t.get("builtin_id"):
-                actions.extend((("Sửa", "#34495e", self.edit), ("Xóa", "#7f8c8d", self.remove)))
+                actions.append(("Sửa", "#34495e", self.edit))
+            actions.append(("Xóa", "#c0392b", self.remove))   # mẫu nào cũng xóa được, kể cả mẫu có sẵn
             for text, color, cmd in actions:
                 ctk.CTkButton(row, text=text, width=58, height=26, fg_color=color, font=ctk.CTkFont(size=12),
                               command=lambda c=cmd, n=i: c(n)).pack(side="left", padx=2, expand=True, fill="x")
+        if et.deleted_builtins(self.templates):
+            self.btn_restore.pack(fill="x", padx=10, pady=(0, 10))
+        else:
+            self.btn_restore.pack_forget()
         self.update_customer()
 
     def update_customer(self):
@@ -476,8 +484,16 @@ class TemplatePanel(ctk.CTkFrame):
         EmailTextDialog(self, "Sửa mẫu", "", t, with_name=True, on_save=on_save, **self.app.template_context())
 
     def remove(self, i: int):
-        if messagebox.askyesno("Xóa mẫu", f"Xóa mẫu \"{self.templates[i]['name']}\"?"):
+        t = self.templates[i]
+        note = "\n(Mẫu có sẵn: lấy lại bằng nút \"Khôi phục mẫu có sẵn đã xóa\")" if t.get("builtin_id") else ""
+        if messagebox.askyesno("Xóa mẫu", f"Xóa mẫu \"{t['name']}\"?{note}"):
             del self.templates[i]
+            self._save()
+
+    def restore(self):
+        n = len(et.deleted_builtins(self.templates))
+        if n and messagebox.askyesno("Khôi phục mẫu", f"Khôi phục {n} mẫu có sẵn đã xóa?"):
+            self.templates = et.restore_builtins(self.templates)
             self._save()
 
 
@@ -814,27 +830,15 @@ class EmailAppPro(ctk.CTk):
         return True
 
     def apply_template(self, tpl: dict):
-        """Gán mẫu cho khách đang chọn (dòng tô xanh; Ctrl/Shift để chọn nhiều)."""
+        """Bấm Áp dụng: gán mẫu cho TOÀN BỘ các dòng trong bảng (mỗi người tự điền {biến} theo dữ liệu của mình)."""
         if not self._can_edit():
             return
-        rows = [int(i) for i in self.tree.selection()]
-        if not rows:
-            messagebox.showwarning("Cảnh báo", "Bấm chọn 1 khách trong bảng trước (Ctrl/Shift để chọn nhiều khách)")
-            return
-        if len(rows) > 1 and not messagebox.askyesno(
-                "Áp dụng mẫu", f"Áp dụng mẫu \"{tpl['name']}\" cho {len(rows)} khách đang chọn?"):
-            return
+        rows = list(range(len(self.data_rows)))
         for i in rows:
             self.data_rows[i]["tpl"] = dict(tpl)
         self.refresh_rows(rows)
-        who = self.data_rows[rows[0]]["hoten"] if len(rows) == 1 else f"{len(rows)} khách"
-        self.set_status(f"Đã áp dụng mẫu \"{tpl['name']}\" cho {who}", COLOR_OK)
-        if len(rows) == 1:   # chuyển sang khách kế tiếp để chọn mẫu cho từng người liên tục
-            nxt = self.tree.next(str(rows[0]))
-            if nxt:
-                self.tree.selection_set(nxt)
-                self.tree.focus(nxt)
-                self.tree.see(nxt)
+        self.set_status(f"Đã áp dụng mẫu \"{tpl['name']}\" cho toàn bộ {len(rows)} dòng", COLOR_OK)
+        self.template_panel.update_customer()
 
     def random_templates(self, templates_list: list[dict]):
         """Mỗi người nhận (dòng đang tích ☑) được gán ngẫu nhiên 1 mẫu."""
