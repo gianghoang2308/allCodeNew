@@ -49,8 +49,8 @@ COLUMNS = [
     ("tongduno", "Tổng tiền quá hạn", 105, "e"),
     ("sotien", "Số tiền thanh toán tối thiểu", 105, "e"),
     ("sdt", "Số điện thoại", 100, "center"),
-    ("email", "Email", 150, "w"),
-    ("noidung", "Nội dung (kích đúp để sửa)", 200, "w"),
+    ("email", "Email", 110, "w"),
+    ("noidung", "Nội dung (kích đúp để sửa)", 160, "w"),
     ("trangthai", "Trạng thái", 170, "center"),
 ]
 
@@ -240,7 +240,9 @@ class AccountTab(ctk.CTkFrame):
         self.tree = ttk.Treeview(f, columns=ids, show="headings", selectmode="extended")
         for cid, title, width, anchor in COLUMNS:
             self.tree.heading(cid, text=title)
-            self.tree.column(cid, width=width, anchor=anchor)
+            # Cột ☑ / STT giữ cố định độ rộng, không bị kéo giãn hay ép nhỏ mất
+            self.tree.column(cid, width=width, anchor=anchor, minwidth=width if cid in ("check", "stt") else 20,
+                             stretch=cid not in ("check", "stt"))
 
         sy = ttk.Scrollbar(f, orient="vertical", command=self.tree.yview)
         sx = ttk.Scrollbar(f, orient="horizontal", command=self.tree.xview)
@@ -347,6 +349,11 @@ class AccountTab(ctk.CTkFrame):
             self.tree.selection_set(first[0])
             self.tree.focus(first[0])
         self.app.on_customer_change()
+        self._show_check_column()
+
+    def _show_check_column(self):
+        """Cuộn bảng về sát trái để luôn thấy cột tích ☑ (bảng rộng hơn khung thì dễ bị cuộn ngang mất cột này)."""
+        self.tree.xview_moveto(0)
 
     def on_double_click(self, event):
         item = self.tree.identify_row(event.y)
@@ -658,6 +665,8 @@ class AccountTab(ctk.CTkFrame):
         iid = str(idx)
         if self.tree.exists(iid):
             self.tree.set(iid, "trangthai", self.store.status_text(idx))   # Đã gửi / Đang gửi... / Chưa gửi (kèm lý do lỗi)
+            if status == cfg.STATUS_OK:   # gửi xong tự bỏ tích -> bấm Gửi lần nữa chỉ gửi các dòng lỗi còn tích, không gửi trùng
+                self.tree.set(iid, "check", UNCHECKED)
             self.tree.item(iid, tags=self._row_tags(idx))
 
     def _row_tags(self, idx) -> tuple:
@@ -692,6 +701,8 @@ class AccountTab(ctk.CTkFrame):
         self.btn_login.configure(state=state)
         self.btn_logout.configure(state=state)   # trình duyệt đang mở thì profile bị khóa, không xóa được
         self.entry_max.configure(state=state)    # giới hạn tin/giờ cố định trong suốt lượt gửi
+        if not running:
+            self._show_check_column()   # gửi xong: cuộn về đầu bảng để thấy cột ☑
         # Nút Dừng: dừng gửi, hoặc hủy đăng nhập
         self.btn_stop.configure(state="normal" if running and (self.sender or self.logging_in) else "disabled")
         if not running:
