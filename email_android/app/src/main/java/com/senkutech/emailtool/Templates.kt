@@ -325,8 +325,13 @@ object Tpl {
         else -> listOf("Cảnh báo khoản vay")
     }
 
-    fun autoTemplate(templates: List<EmailTemplate>, days: Int?): EmailTemplate? =
-        autoTemplateNames(days).firstNotNullOfOrNull { findTemplate(templates, it) }
+    /** Mẫu tự gán theo số ngày quá hạn; mẫu mặc định đã bị sửa tên / xóa thì lấy mẫu đầu tiên cùng nhóm. */
+    fun autoTemplate(templates: List<EmailTemplate>, days: Int?): EmailTemplate? {
+        if (days == null) return null
+        val group = if (days <= 10) "notice" else if (days <= 30) "request" else "warning"
+        return autoTemplateNames(days).firstNotNullOfOrNull { findTemplate(templates, it) }
+            ?: templates.firstOrNull { it.group == group }
+    }
 
     fun findTemplate(templates: List<EmailTemplate>, name: String?): EmailTemplate? {
         val n = norm(name)

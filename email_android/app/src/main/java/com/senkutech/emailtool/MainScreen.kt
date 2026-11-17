@@ -567,15 +567,22 @@ fun EmailDialog(
 private fun TemplatePickDialog(title: String, onDismiss: () -> Unit, onPick: (EmailTemplate) -> Unit) {
     val templates by AppState.templates.collectAsState()
     var adding by remember { mutableStateOf(false) }
+    var editIndex by remember { mutableStateOf<Int?>(null) }
+    var deleteIndex by remember { mutableStateOf<Int?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, fontSize = 18.sp) },
         text = {
             LazyColumn {
-                items(templates) { t ->
-                    Column(Modifier.fillMaxWidth().clickable { onPick(t) }.padding(vertical = 10.dp)) {
-                        Text(t.name, fontWeight = FontWeight.SemiBold)
-                        Text(t.subject, fontSize = 12.sp, color = Color.Gray, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                items(templates.size) { i ->
+                    val t = templates[i]
+                    Row(Modifier.fillMaxWidth().clickable { onPick(t) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                            Text(t.name, fontWeight = FontWeight.SemiBold)
+                            Text(t.subject, fontSize = 12.sp, color = Color.Gray, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        TextButton(onClick = { editIndex = i }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Sửa") }
+                        TextButton(onClick = { deleteIndex = i }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Xóa", color = RED) }
                     }
                     HorizontalDivider()
                 }
@@ -585,6 +592,29 @@ private fun TemplatePickDialog(title: String, onDismiss: () -> Unit, onPick: (Em
         dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } },
     )
     if (adding) NewTemplateDialog(onDismiss = { adding = false })
+    editIndex?.let { i ->
+        templates.getOrNull(i)?.let { t ->
+            EmailDialog(
+                title = "Sửa mẫu",
+                initialName = t.name,
+                initial = t,
+                customer = AppState.rows.value.firstOrNull { it.selected },
+                onDismiss = { editIndex = null },
+                onSave = { _, tpl, _ -> AppState.putTemplate(i, tpl).also { if (it) editIndex = null } },
+            )
+        } ?: run { editIndex = null }
+    }
+    deleteIndex?.let { i ->
+        AlertDialog(
+            onDismissRequest = { deleteIndex = null },
+            title = { Text("Xóa mẫu") },
+            text = { Text("Xóa mẫu \"${templates.getOrNull(i)?.name}\"?") },
+            confirmButton = {
+                TextButton(onClick = { AppState.saveTemplates(templates.filterIndexed { j, _ -> j != i }); deleteIndex = null }) { Text("Xóa", color = RED) }
+            },
+            dismissButton = { TextButton(onClick = { deleteIndex = null }) { Text("Hủy") } },
+        )
+    }
 }
 
 /** Popup "Thêm mới" mẫu email; lưu xong mẫu hiện ngay trong danh sách. */
@@ -654,23 +684,21 @@ private fun TemplatesScreen(onBack: () -> Unit) {
             item {
                 Text("Khi import, ô Nội dung trống sẽ tự gán mẫu theo số ngày quá hạn:\n" +
                     "≤ 10 ngày: mẫu Thông báo khoản vay · 11–30: Đề nghị thanh toán · > 30: Cảnh báo khoản vay\n" +
-                    "(giữ đúng tên 3 mẫu này để tự gán hoạt động)\n" +
+                    "(đổi tên / xóa 3 mẫu này thì tự lấy mẫu đầu tiên cùng nhóm)\n" +
                     "Email gửi đi dạng HTML chữ Times New Roman 12, dòng trống = sang đoạn mới.", fontSize = 12.sp, color = Color.Gray)
             }
             items(templates.size) { i ->
                 val t = templates[i]
                 val resolve: (String) -> String? = { n -> sample?.value(n) ?: Tpl.sampleValue(n) }
-                Card(Modifier.fillMaxWidth().clickable(enabled = !t.builtin) { editIndex = i }) {
+                Card(Modifier.fillMaxWidth().clickable { editIndex = i }) {
                     Column(Modifier.padding(12.dp)) {
                         Text(t.name, fontWeight = FontWeight.SemiBold)
                         Text(Tpl.renderSubject(t, resolve), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(Tpl.renderPlain(t, resolve), fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, color = Color.DarkGray)
                         Row {
                             Spacer(Modifier.weight(1f))
-                            if (!t.builtin) {
-                                TextButton(onClick = { editIndex = i }) { Text("Sửa") }
-                                TextButton(onClick = { deleteIndex = i }) { Text("Xóa", color = RED) }
-                            }
+                            TextButton(onClick = { editIndex = i }) { Text("Sửa") }
+                            TextButton(onClick = { deleteIndex = i }) { Text("Xóa", color = RED) }
                         }
                     }
                 }

@@ -276,31 +276,45 @@ object AppState {
         (0 until arr.length()).map { arr.getJSONObject(it) }
             .map { EmailTemplate(it.getString("name"), it.optString("subject"), it.getString("text"), it.optBoolean("html"), Tpl.groupOf(it.optString("group"))) }
             .filter { it.name !in Tpl.REMOVED_TEMPLATES }
-            .let { custom -> Tpl.DEFAULT_TEMPLATES + custom.filter { c -> Tpl.DEFAULT_TEMPLATES.none { Tpl.norm(it.name) == Tpl.norm(c.name) } } }
+            // Đã lưu bằng bản cho sửa/xóa cả mẫu có sẵn: file là danh sách đầy đủ, không tự thêm lại mẫu mặc định đã xóa
+            .let { custom -> if (prefs.getBoolean(TEMPLATES_FULL, false)) custom else Tpl.DEFAULT_TEMPLATES + custom.filter { c -> Tpl.DEFAULT_TEMPLATES.none { Tpl.norm(it.name) == Tpl.norm(c.name) } } }
     } catch (e: Exception) {
         Tpl.DEFAULT_TEMPLATES
     }
 
-    /** Thêm mẫu (index = null) hoặc thay mẫu thứ index. false nếu trùng tên với mẫu khác (không lưu). */
+    /** Thêm mẫu (index = null) hoặc sửa thẳng mẫu thứ index (kể cả mẫu có sẵn). false nếu trùng tên với mẫu khác (không lưu). */
     fun putTemplate(index: Int?, t: EmailTemplate): Boolean {
         val list = templates.value.toMutableList()
         val i = index?.takeIf { it in list.indices }
-        if (i != null && list[i].builtin) return false
         if (list.withIndex().any { (j, x) -> j != i && Tpl.norm(x.name) == Tpl.norm(t.name) }) return false
-        if (i == null) list.add(t) else list[i] = t
+        val old = i?.let { list[it] }
+        val saved = t.copy(builtin = false)
+        if (i == null) list.add(saved) else list[i] = saved
         saveTemplates(list)
+        // Sửa mẫu cũ -> các khách đang dùng mẫu đó cũng đổi theo (khách đã sửa email riêng thì giữ nguyên)
+        if (old != null) {
+            val auto = " (tự động)"
+            rows.update { rs -> rs.map { c ->
+                if (c.tpl == old) check(c.copy(tpl = saved, template = saved.name + if (c.template.endsWith(auto)) auto else ""))
+                else c
+            } }
+        }
         return true
     }
 
+    private const val TEMPLATES_FULL = "templates_full"
+
+    /** Lưu toàn bộ danh sách mẫu (cả mẫu có sẵn đã sửa); mẫu đã xóa không tự hiện lại. */
     fun saveTemplates(list: List<EmailTemplate>) {
         templates.value = list
         val arr = JSONArray()
-        list.filterNot { it.builtin }.forEach {
+        list.forEach {
             arr.put(JSONObject().put("name", it.name).put("subject", it.subject).put("text", it.text).put("html", it.html).put("group", it.group))
         }
         val tmp = File(templatesFile.path + ".tmp")
         tmp.writeText(arr.toString(2))
         tmp.renameTo(templatesFile)
+        prefs.edit().putBoolean(TEMPLATES_FULL, true).apply()
     }
 
     // ---------------- Lịch sử ----------------
