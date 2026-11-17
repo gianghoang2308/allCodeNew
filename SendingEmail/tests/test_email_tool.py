@@ -50,7 +50,8 @@ def test_export_rows():
     data[0]["status"] = "Thành công"
     out = app.export_rows(data)
     assert out[0] == et.EXPORT_HEADER
-    assert out[1][0] == "An" and out[1][-1] == "Đã gửi" and "H1" in out[1][8]
+    assert out[0][0] == "STT" and out[1][0] == "1"
+    assert out[1][1] == "An" and out[1][-1] == "Đã gửi" and "H1" in out[1][9]
 
 
 def test_render_html_escapes_values():
@@ -349,3 +350,21 @@ def test_disconnect_during_send_unticks(smtp):
     rows = make_rows(3)
     app.EmailAppPro.process_sending(fake_app(rows), rows, 0)
     assert rows[1]["status"] == "Thất bại" and not rows[1]["selected"]
+
+
+def test_stt_from_excel_or_auto():
+    # Có cột STT trong Excel -> lấy đúng số đó (bỏ đuôi .0), không thành biến chèn
+    data, chips, _ = app.parse_excel_rows(
+        [["STT", "Email", "Họ tên"], [7, "a@b.co", "A"], [9.0, "c@d.co", "C"]], TPLS)
+    assert [r["stt"] for r in data] == ["7", "9"]
+    assert all(k != "STT" for k, _ in chips)
+    assert app.export_rows(data)[2][0] == "9"
+    # Không có cột STT -> tự đánh 1, 2 (bỏ qua dòng trống)
+    data, _, _ = app.parse_excel_rows([["Email"], ["a@b.co"], [None], ["c@d.co"]], TPLS)
+    assert [r["stt"] for r in data] == ["1", "2"]
+
+
+def test_exported_file_reimports_with_stt():
+    data, _, _ = app.parse_excel_rows([["STT", "Email", "Họ tên"], [5, "a@b.co", "A"]], TPLS)
+    again, _, _ = app.parse_excel_rows(app.export_rows(data), TPLS)
+    assert again[0]["stt"] == "5" and again[0]["email"] == "a@b.co" and again[0]["hoten"] == "A"

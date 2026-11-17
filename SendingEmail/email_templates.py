@@ -45,11 +45,12 @@ SAMPLE_VALUES = {"hoten": "Nguyễn Văn A", "mahd": "HD000123", "han": "20/11/2
                  "songay": "15", "sdt": "0901234567", "tongduno": "10.000.000",
                  "makh": "KH000123", "lh": DEFAULT_CONTACT_PHONE}
 # Cột chỉ để quản lý, không thành biến/nút chèn
-IGNORED_COLUMNS = {"stt", "tt", "trạng thái", "trangthai"}
+STT_COLUMNS = {"stt", "tt", "số thứ tự", "so thu tu"}
+IGNORED_COLUMNS = STT_COLUMNS | {"trạng thái", "trangthai"}
 # Tiêu đề khi ô Nội dung là email riêng (không phải tên mẫu)
 CUSTOM_SUBJECT = "Thông báo thanh toán hợp đồng {mahd}"
 # Thứ tự cột chuẩn khi xuất Excel
-EXPORT_HEADER = ["Họ và tên", "Mã hợp đồng", "Số ngày quá hạn", "Số tiền thanh toán tối thiểu", "Tổng tiền quá hạn", "Số điện thoại",
+EXPORT_HEADER = ["STT", "Họ và tên", "Mã hợp đồng", "Số ngày quá hạn", "Số tiền thanh toán tối thiểu", "Tổng tiền quá hạn", "Số điện thoại",
                  "Email", "Hạn thanh toán", "Nội dung", "Trạng thái"]
 DEFAULT_CHIPS = [(k, v) for k, v in PLACEHOLDER_LABELS.items()]
 

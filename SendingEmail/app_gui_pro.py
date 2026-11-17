@@ -119,6 +119,7 @@ def parse_excel_rows(rows, templates: list[dict]):
     chips += [(originals[i], originals[i]) for i in extra]
 
     tcol = next((i for i, h in enumerate(header) if h in ("trạng thái", "trang thai", "trangthai")), None)
+    scol = next((i for i, h in enumerate(header) if h in et.STT_COLUMNS), None)
     data_rows, auto = [], 0
     for row in rows[1:]:
         if not row or all(c is None or str(c).strip() == "" for c in row): continue
@@ -148,7 +149,11 @@ def parse_excel_rows(rows, templates: list[dict]):
             auto += tpl is not None
         email = fields["email"]
         done = tcol is not None and tcol < len(row) and et.norm(row[tcol]) in DONE_MARKS
+        # STT: lấy theo cột STT của Excel nếu có, không có thì tự đánh 1, 2, 3...
+        stt = et.format_cell(row[scol]) if scol is not None and scol < len(row) else ""
+        stt = re.sub(r"\.0+$", "", stt) or str(len(data_rows) + 1)
         data_rows.append({
+            "stt": stt,
             "email": email,
             **{k: fields.get(k, "") for k in ("hoten", "mahd", "han", "sotien", "noidung")},
             "fields": fields,
@@ -165,7 +170,7 @@ def export_rows(data_rows) -> list[list]:
     for n, r in enumerate(data_rows, 1):
         tpl, f = r["tpl"], r["fields"]
         body = et.render_plain(tpl, lambda name, r=r: row_value(r, name)) if tpl else ""
-        out.append([r["hoten"], r["mahd"], f.get("songay", ""), r["sotien"], f.get("tongduno", ""), f.get("sdt", ""),
+        out.append([r.get("stt") or str(n), r["hoten"], r["mahd"], f.get("songay", ""), r["sotien"], f.get("tongduno", ""), f.get("sdt", ""),
                     r["email"], r["han"], body, sent_label(r["status"])])
     return out
 
@@ -559,16 +564,18 @@ class EmailAppPro(ctk.CTk):
 
         self._style_tree(ctk.get_appearance_mode().lower())
 
-        columns = ("select", "email", "hoten", "mahd", "han", "sotien", "mau", "tieude", "status")
+        columns = ("select", "stt", "email", "hoten", "mahd", "han", "sotien", "mau", "tieude", "status")
         self.tree = tk.ttk.Treeview(table_frame, columns=columns, show="headings", selectmode="extended")
         for col, text, width, anchor in (
-            ("select", "☑", 40, "center"), ("email", "Email khách hàng", 190, "center"),
+            ("select", "☑", 40, "center"), ("stt", "STT", 45, "center"), ("email", "Email khách hàng", 190, "center"),
             ("hoten", "Họ tên", 150, "center"), ("mahd", "Mã hợp đồng", 100, "center"),
             ("han", "Hạn thanh toán", 100, "center"), ("sotien", "Số tiền", 110, "center"),
             ("mau", "Mẫu", 130, "w"), ("tieude", "Tiêu đề email", 240, "w"), ("status", "Trạng thái", 100, "center"),
         ):
             self.tree.heading(col, text=text)
-            self.tree.column(col, width=width, anchor=anchor)
+            # Cột ☑ / STT cố định độ rộng (giống Zalo), không bị kéo giãn hay ép nhỏ mất
+            fixed = col in ("select", "stt")
+            self.tree.column(col, width=width, anchor=anchor, minwidth=width if fixed else 20, stretch=not fixed)
         self.tree.tag_configure("success", foreground=COLOR_OK)
         # Thư không gửi được (thất bại / email sai): cả dòng nền đỏ chữ trắng, giống tool Zalo / SMS
         self.tree.tag_configure("fail", background="#c62828", foreground="white")
@@ -718,7 +725,7 @@ class EmailAppPro(ctk.CTk):
     def _row_values(self, r):
         tpl = r["tpl"]
         subject = et.fill(tpl["subject"], lambda name: row_value(r, name)) if tpl else ""
-        return ("☑" if r["selected"] else "☐", r["email"], r["hoten"], r["mahd"], r["han"], r["sotien"],
+        return ("☑" if r["selected"] else "☐", r.get("stt", ""), r["email"], r["hoten"], r["mahd"], r["han"], r["sotien"],
                 tpl["name"] if tpl else NO_TEMPLATE, short(subject), status_display(r["status"]))
 
     def _row_tag(self, i, r):
