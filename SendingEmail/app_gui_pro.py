@@ -1,3 +1,4 @@
+import math
 import os
 import re
 import random
@@ -173,6 +174,11 @@ def export_rows(data_rows) -> list[list]:
         out.append([r.get("stt") or str(n), r["hoten"], r["mahd"], f.get("songay", ""), r["sotien"], f.get("tongduno", ""), f.get("sdt", ""),
                     r["email"], r["han"], body, sent_label(r["status"])])
     return out
+
+
+def _now() -> float:
+    """Đồng hồ đo khoảng cách giữa 2 thư (monotonic: không bị lệch khi đổi giờ máy)."""
+    return time.monotonic()
 
 
 def smtp_alive(server) -> bool:
@@ -630,6 +636,9 @@ class EmailAppPro(ctk.CTk):
         self.entry_delay = ctk.CTkEntry(delay_frame, width=60)
         self.entry_delay.insert(0, "5")
         self.entry_delay.pack(side="left")
+        self.lbl_countdown = ctk.CTkLabel(delay_frame, text="", width=170, text_color=COLOR_WARN,
+                                          font=ctk.CTkFont(size=13, weight="bold"))
+        self.lbl_countdown.pack(side="left", padx=(8, 0))
 
         # --- STATUS BAR ---
         self.lbl_status = ctk.CTkLabel(self, text="Sẵn sàng...", anchor="w", text_color="gray")
@@ -966,6 +975,9 @@ class EmailAppPro(ctk.CTk):
                 if self.stop_flag:
                     self.set_status("Đã dừng theo yêu cầu.", "red")
                     break
+                # Mốc bắt đầu gửi thư này: thư sau gửi đúng `delay` giây sau mốc này
+                # (thời gian gửi nằm TRONG số giây đã chỉnh, không cộng thêm)
+                started = _now()
 
                 email_to = r["email"]
                 self.set_status(f"Đang gửi {i+1}/{len(to_send)}: {email_to}", "orange")
@@ -1002,9 +1014,7 @@ class EmailAppPro(ctk.CTk):
                 refresh(r)
 
                 if i < len(to_send) - 1:   # chờ giữa 2 thư, không chờ sau thư cuối
-                    for _ in range(delay):
-                        if self.stop_flag: break
-                        time.sleep(1)
+                    self._wait_until(started + delay)
 
         except smtplib.SMTPAuthenticationError:
             # HIỂN THỊ LỖI SAI MẬT KHẨU
@@ -1028,6 +1038,21 @@ class EmailAppPro(ctk.CTk):
             self.after(0, lambda: self.btn_stop.configure(state="disabled"))
             if not self.stop_flag:
                 self.set_status("Hoàn tất gửi!", COLOR_OK)
+
+    def _wait_until(self, deadline: float):
+        """Đếm ngược tới đúng mốc `deadline` (giây nguyên, cập nhật mỗi lần qua 1 giây), bấm Dừng thì thôi chờ."""
+        while not self.stop_flag:
+            remaining = deadline - _now()
+            if remaining <= 0:
+                break
+            secs = math.ceil(remaining)
+            self.after(0, lambda secs=secs: self._show_countdown(secs))
+            time.sleep(remaining - (secs - 1))   # ngủ tới lúc số giây hiển thị giảm 1
+        self.after(0, lambda: self._show_countdown(0))
+
+    def _show_countdown(self, secs: int):
+        """secs=0 -> ẩn bộ đếm (đang gửi thư / đã xong)."""
+        self.lbl_countdown.configure(text=f"⏱ thư tiếp theo sau {secs}s" if secs else "")
 
     def stop_sending(self):
         self.stop_flag = True

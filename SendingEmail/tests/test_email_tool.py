@@ -1,4 +1,5 @@
 import json
+import math
 import smtplib
 from types import SimpleNamespace
 
@@ -149,10 +150,13 @@ class FakeSMTP:
 
 
 def fake_app(rows):
-    return SimpleNamespace(data_rows=rows, stop_flag=False, is_running=True, statuses=[],
-                           set_status=lambda text, color="gray": None,
-                           after=lambda ms, fn=None: None, refresh_rows=lambda idx: None,
-                           btn_send=None, btn_stop=None)
+    btn = SimpleNamespace(configure=lambda **k: None)
+    fa = SimpleNamespace(data_rows=rows, stop_flag=False, is_running=True, statuses=[],
+                         set_status=lambda text, color="gray": None,
+                         after=lambda ms, fn=None: None, refresh_rows=lambda idx: None,
+                         btn_send=btn, btn_stop=btn, _show_countdown=lambda secs: None)
+    fa._wait_until = lambda deadline: app.EmailAppPro._wait_until(fa, deadline)
+    return fa
 
 
 def make_rows(n):
@@ -164,8 +168,10 @@ def make_rows(n):
 @pytest.fixture
 def smtp(monkeypatch):
     monkeypatch.setattr(smtp_settings, "load", lambda: {"user": "me@gmail.com", "password": "pw", "from_name": "Ke toan"})
-    monkeypatch.setattr(app.time, "sleep", lambda s: None)
-    state = {"servers": [], "log": [], "plans": []}
+    clock = [0.0]   # đồng hồ giả: sleep(x) làm thời gian trôi đúng x giây, test chạy tức thì
+    monkeypatch.setattr(app, "_now", lambda: clock[0])
+    monkeypatch.setattr(app.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    state = {"servers": [], "log": [], "plans": [], "clock": clock}
 
     def connect(user, password):
         if state["plans"] and isinstance(state["plans"][0], Exception):
@@ -250,11 +256,9 @@ def test_stop_flag(smtp):
 
 
 def test_no_delay_after_last_email(smtp, monkeypatch):
-    slept = []
-    monkeypatch.setattr(app.time, "sleep", lambda s: slept.append(s))
     rows = make_rows(2)
     app.EmailAppPro.process_sending(fake_app(rows), rows, 3)
-    assert len(slept) == 3   # chỉ chờ giữa 2 email, không chờ thêm sau email cuối
+    assert smtp["clock"][0] == 3   # chỉ chờ giữa 2 email (đúng 3s), không chờ thêm sau email cuối
 
 
 def test_bad_subject_only_fails_that_row(smtp):
@@ -393,3 +397,44 @@ def test_delete_builtin_template_persists(monkeypatch, tmp_path):
     assert et.deleted_builtins(loaded) == [gone["builtin_id"]]
     restored = et.restore_builtins(loaded)
     assert len(restored) == len(et.DEFAULT_TEMPLATES) + 1 and et.deleted_builtins(restored) == []
+
+
+@pytest.mark.parametrize("delay,send_cost", [(5, 0.0), (5, 1.7), (10, 3.2), (5, 6.0)])
+def test_interval_is_exact(smtp, monkeypatch, delay, send_cost):
+    """Khoảng cách giữa 2 lần gửi = đúng số giây đã chỉnh, thời gian gửi KHÔNG cộng thêm
+    (gửi lâu hơn khoảng cách thì gửi thư sau ngay)."""
+    clock, starts, shown = smtp["clock"], [], []
+    real_connect = smtp_settings.connect
+
+    def connect(user, password):
+        server = real_connect(user, password)
+        orig = server.send_message
+
+        def slow_send(msg):
+            starts.append(clock[0])
+            clock[0] += send_cost
+            return orig(msg)
+        server.send_message = slow_send
+        return server
+    monkeypatch.setattr(smtp_settings, "connect", connect)
+    rows = make_rows(4)
+    fa = fake_app(rows)
+    fa.after = lambda ms, fn=None: fn and fn()
+    fa._show_countdown = shown.append
+    app.EmailAppPro.process_sending(fa, rows, delay)
+    gaps = [round(b - a, 6) for a, b in zip(starts, starts[1:])]
+    assert gaps == [max(delay, send_cost)] * 3
+    if send_cost < delay:   # bộ đếm hiện số giây nguyên giảm dần, kết thúc bằng 0 (ẩn)
+        first = shown[:shown.index(0) + 1]
+        assert first[0] == math.ceil(delay - send_cost) and first[-2] == 1 and first[-1] == 0
+        assert first[:-1] == sorted(first[:-1], reverse=True)
+
+
+def test_stop_during_countdown(smtp):
+    rows = make_rows(3)
+    fa = fake_app(rows)
+    fa._show_countdown = lambda s: setattr(fa, "stop_flag", True) if s == 3 else None
+    fa.after = lambda ms, fn=None: fn and fn()
+    app.EmailAppPro.process_sending(fa, rows, 5)
+    assert [r["status"] for r in rows] == ["Thành công", "Chưa gửi", "Chưa gửi"]
+    assert smtp["clock"][0] < 5
