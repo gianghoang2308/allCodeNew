@@ -55,7 +55,8 @@ def test_render_and_unresolved(xlsx):
 def test_auto_assign(xlsx):
     s = ContactStore()
     s.load(str(xlsx))
-    tpls = templates.load()
+    # Không phụ thuộc templates.json người dùng đang có (mẫu trong đó đổi/xóa được): mẫu mặc định + 1 mẫu "VPB TB"
+    tpls = [dict(t) for t in templates.DEFAULT_TEMPLATES] + [{"name": "VPB TB", "text": "Mẫu VPB {hoten}", "group": "notice"}]
     n = s.auto_assign(tpls)
     # dòng 0 ghi tên mẫu "VPB TB" -> nội dung mẫu; dòng 1 trống -> theo tuổi nợ; dòng 2 chữ riêng giữ nguyên
     assert n == 2

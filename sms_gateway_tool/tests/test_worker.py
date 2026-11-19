@@ -159,3 +159,30 @@ def test_gateway_http_errors(monkeypatch):
     with pytest.raises(gw.GatewayError) as e:
         client.state("a")
     assert e.value.fatal
+
+
+def updates(events):
+    return [(idx, label) for idx, label, _d, final in events if not final]
+
+
+def test_sent_then_delivered_updates_status(qapp):
+    c = FakeClient([msg("a", "Sent")], {"a": [msg("a", "Sent"), msg("a", "Delivered")]})
+    w, ev = run_worker(qapp, c, n_rows=1)
+    assert finals(ev) == {0: "Đã gửi"}            # chốt ngay lúc gửi đi (tiến trình, bỏ tích, lịch sử)
+    assert (0, "Đã nhận") in updates(ev)          # sau đó nhà mạng báo tới máy
+    assert w.delivery == {}
+
+
+def test_sent_then_failed_is_not_delivered(qapp):
+    failed = {"id": "a", "state": "Failed", "recipients": [{"state": "Failed", "error": "DELIVERY_FAILED"}]}
+    c = FakeClient([msg("a", "Pending")], {"a": [msg("a", "Sent"), failed]})
+    _, ev = run_worker(qapp, c, n_rows=1)
+    assert finals(ev) == {0: "Đã gửi"}
+    assert (0, main.NOT_DELIVERED) in updates(ev)
+
+
+def test_no_delivery_report_stays_sent(qapp):
+    c = FakeClient([msg("a", "Sent")], {"a": [msg("a", "Sent")]})
+    w, ev = run_worker(qapp, c, n_rows=1)
+    assert finals(ev) == {0: "Đã gửi"}
+    assert updates(ev) == []

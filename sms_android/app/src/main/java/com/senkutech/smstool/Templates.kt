@@ -174,13 +174,13 @@ object Tpl {
     /** Số ký tự tối đa của 1 SMS: 160 (không dấu) / 70 (có dấu). */
     fun smsLimit(i: SmsInfo) = if (i.unicode) 70 else 160
 
-    /** Bộ đếm "5/160 ký tự · còn 155 ký tự là đủ 1 SMS" hoặc "1114/160 ký tự · đã vượt 1 SMS". Chỉ để báo, không chặn gửi. */
+    /** Bộ đếm "5/160 ký tự · còn 155 ký tự là đủ 1 SMS" hoặc "1114/160 ký tự · = 8 SMS (tính tiền 8 tin)". Chỉ để báo, không chặn gửi. */
     fun smsInfoText(text: String): String {
         val i = smsInfo(text)
         val limit = smsLimit(i)
         val kind = if (i.unicode) "có dấu" else "không dấu"
         return if (i.length <= limit) "${i.length}/$limit ký tự ($kind) · còn ${limit - i.length} ký tự là đủ 1 SMS"
-        else "${i.length}/$limit ký tự ($kind) · đã vượt 1 SMS"
+        else "${i.length}/$limit ký tự ($kind) · = ${i.parts} SMS (tính tiền ${i.parts} tin)"
     }
 
     fun overOneSms(text: String) = smsInfo(text).let { it.length > smsLimit(it) }

@@ -70,11 +70,18 @@ def init_db():
         """)
 
 def log_sms(row, status, details=""):
+    """Ghi 1 dòng lịch sử, trả về id dòng (để báo 'tới máy' về sau sửa đúng dòng đó thay vì thêm dòng thứ 2)."""
     with sqlite3.connect(DB_PATH) as conn:
-        conn.execute(
+        cur = conn.execute(
             "INSERT INTO sms_history(created_at, phone, recipient_name, case_code, message, status, details) VALUES(?,?,?,?,?,?,?)",
             (datetime.now().isoformat(timespec="seconds"), row["phone"], row["name"], row["case"], row.get("rendered", row["message"]), status, details)
         )
+        return cur.lastrowid
+
+
+def update_log(log_id, status, details=""):
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute("UPDATE sms_history SET status = ?, details = ? WHERE id = ?", (status, details, log_id))
 
 # ==========================================
 # ĐỌC EXCEL
@@ -182,7 +189,8 @@ def load_excel(path, templates=()):
         }
         mark = norm(cell(tcol))
         if mark in DONE_MARKS:   # file kết quả lần trước: đã gửi thì không gửi lại
-            row["status"], row["selected"] = "Đã gửi", False
+            row["status"] = gw.STATE_LABELS["Delivered"] if mark in DELIVERED_MARKS else gw.STATE_LABELS["Sent"]
+            row["selected"] = False
         elif mark in UNCONFIRMED_MARKS:   # chưa rõ đã tới khách chưa -> bỏ tích, kiểm tra trước khi gửi lại
             row["status"], row["selected"] = UNCONFIRMED, False
         update_row_check(row)
@@ -216,11 +224,13 @@ def validate_row(phone, name, case, message, due="", amount=""):
     if not message: problems.append("Chưa có nội dung (gán mẫu)")
     return "; ".join(problems)
 
-DONE_MARKS = {"đã gửi", "da gui", "đã nhận", "thành công", "thanh cong"}
+DELIVERED_MARKS = {"đã nhận", "da nhan", "đã tới máy", "da toi may"}
+DONE_MARKS = {"đã gửi", "da gui", "đã gửi đi", "da gui di", "thành công", "thanh cong"} | DELIVERED_MARKS
 SENDING_LABELS = {"Đang chờ điện thoại", "Điện thoại đang gửi", "Đang hủy"}
 
 
 UNCONFIRMED = "Chưa xác nhận"   # đã giao cho điện thoại nhưng chưa biết kết quả -> có thể khách đã nhận
+NOT_DELIVERED = "Không tới máy"   # đã gửi đi nhưng nhà mạng báo không tới máy khách
 RETRY_STATUSES = {"Lỗi", "Thất bại", "Đã hủy"}   # chắc chắn chưa gửi -> giữ tích để gửi lại
 # Đọc lại file kết quả: "Đang gửi" (xuất Excel giữa lúc gửi) = đã giao cho điện thoại -> coi như chưa xác nhận
 UNCONFIRMED_MARKS = {"chưa xác nhận", "chua xac nhan", "đang gửi", "dang gui"}
@@ -232,7 +242,7 @@ FAIL_BG = "#c62828"   # nền đỏ cho dòng không gửi được (giống too
 
 def row_bg(r):
     """Dòng gửi lỗi / thất bại / bị hủy (chắc chắn chưa gửi) -> nền đỏ."""
-    return FAIL_BG if r.get("status") in RETRY_STATUSES else ROW_BG
+    return FAIL_BG if r.get("status") in RETRY_STATUSES or r.get("status") == NOT_DELIVERED else ROW_BG
 
 
 def status_display(status):
@@ -242,11 +252,14 @@ def status_display(status):
 
 
 def sent_label(status):
-    """Trạng thái hiện cho người dùng / ghi ra Excel: Đã gửi / Đang gửi / Chưa xác nhận / Chưa gửi."""
-    if status in gw.SUCCESS_LABELS:
-        return "Đã gửi"
-    if status == UNCONFIRMED:
-        return UNCONFIRMED
+    """Trạng thái hiện cho người dùng / ghi ra Excel (giống app điện thoại): Đã gửi đi (SIM đã gửi, CHƯA chắc
+    khách nhận) / Đã tới máy / Không tới máy / Đang gửi / Chưa xác nhận / Chưa gửi."""
+    if status == gw.STATE_LABELS["Delivered"]:
+        return "Đã tới máy"
+    if status == gw.STATE_LABELS["Sent"]:
+        return "Đã gửi đi"
+    if status in (UNCONFIRMED, NOT_DELIVERED):
+        return status
     return "Đang gửi" if status in SENDING_LABELS else "Chưa gửi"
 
 
@@ -256,6 +269,8 @@ def sent_label(status):
 GATEWAY_APP_URL = "https://sms-gate.app"
 POLL_SECONDS = 3          # bao lâu hỏi lại trạng thái tin 1 lần
 FINAL_WAIT_SECONDS = 60   # gửi xong tin cuối, chờ thêm tối đa bấy nhiêu giây để nhận trạng thái
+DELIVERY_POLL_SECONDS = 15     # tin đã gửi đi: bao lâu hỏi lại 1 lần xem đã tới máy khách chưa
+DELIVERY_TRACK_SECONDS = 600   # quá bấy nhiêu giây chưa có báo tới máy thì thôi theo dõi (vẫn là "Đã gửi đi")
 
 
 class SMSWorker(QThread):
@@ -270,6 +285,9 @@ class SMSWorker(QThread):
         self.delay_seconds = delay_seconds
         self.is_running = True
         self.pending = {}   # chỉ số dòng -> (mã tin, nhãn hiện tại)
+        self.delivery = {}  # dòng đã chốt "Đã gửi", còn chờ báo tới máy: chỉ số dòng -> (mã tin, lúc bắt đầu chờ)
+        self._clock = 0     # số giây đã chờ trong lượt gửi (không dùng giờ thật: test chạy không chờ)
+        self._last_delivery_poll = None
 
     @staticmethod
     def _describe(msg):
@@ -288,10 +306,38 @@ class SMSWorker(QThread):
                 continue   # lỗi mạng tạm thời -> lần sau hỏi lại
             if final:
                 del self.pending[idx]
+                self._watch_delivery(idx, msg_id, label)
                 self.progress_signal.emit(idx, label, error or f"id={msg_id}", True)
             elif label != self.pending[idx][1]:
                 self.pending[idx] = (msg_id, label)
                 self.progress_signal.emit(idx, label, f"id={msg_id}", False)
+
+    def _watch_delivery(self, idx, msg_id, label):
+        if label == gw.STATE_LABELS["Sent"]:
+            self.delivery[idx] = (msg_id, self._clock)
+
+    def _poll_delivery(self):
+        """Tin đã gửi đi: hỏi thưa (mỗi DELIVERY_POLL_SECONDS) xem nhà mạng báo tới / không tới máy khách.
+        Dòng đã chốt lúc "Đã gửi" nên ở đây chỉ cập nhật trạng thái (final=False)."""
+        if self._last_delivery_poll is not None and self._clock - self._last_delivery_poll < DELIVERY_POLL_SECONDS:
+            return
+        self._last_delivery_poll = self._clock
+        for idx, (msg_id, since) in list(self.delivery.items()):
+            if not self.is_running:
+                return
+            if self._clock - since > DELIVERY_TRACK_SECONDS:
+                del self.delivery[idx]
+                continue
+            try:
+                label, error, _final = gw.describe(self.client.state(msg_id))
+            except gw.GatewayError:
+                continue
+            if label == gw.STATE_LABELS["Delivered"]:
+                del self.delivery[idx]
+                self.progress_signal.emit(idx, label, f"id={msg_id}", False)
+            elif label == gw.STATE_LABELS["Failed"]:
+                del self.delivery[idx]
+                self.progress_signal.emit(idx, NOT_DELIVERED, error or "Nhà mạng báo tin không tới máy khách", False)
 
     def _wait(self, seconds, stop_when_idle=False):
         """Chờ giữa 2 tin, trong lúc chờ cập nhật trạng thái các tin đã gửi."""
@@ -300,8 +346,10 @@ class SMSWorker(QThread):
             step = min(POLL_SECONDS, seconds - waited)
             self.msleep(int(step * 1000))
             waited += step
+            self._clock += step
             self._poll()
-            if stop_when_idle and not self.pending:
+            self._poll_delivery()
+            if stop_when_idle and not self.pending and not self.delivery:
                 return
 
     def run(self):
@@ -312,6 +360,7 @@ class SMSWorker(QThread):
                 msg = self.client.send(r["phone"], r["rendered"])
                 label, error, final = self._describe(msg)
                 if final:
+                    self._watch_delivery(idx, msg["id"], label)
                     self.progress_signal.emit(idx, label, error or f"id={msg['id']}", True)
                 else:
                     self.pending[idx] = (msg["id"], label)
@@ -1246,6 +1295,7 @@ class MainWindow(QMainWindow):
     def show_history(self):
         with sqlite3.connect(DB_PATH) as conn:
             rows = conn.execute("SELECT created_at, phone, recipient_name, status FROM sms_history ORDER BY id DESC LIMIT 200").fetchall()
+        rows = [(*row[:3], status_display(row[3])) for row in rows]
         if not rows:
             QMessageBox.information(self, "Lịch sử", "Chưa có lịch sử.")
             return
@@ -1342,10 +1392,12 @@ class MainWindow(QMainWindow):
             r["status"] = status
             r["detail"] = "" if status in gw.SUCCESS_LABELS else details
             if final:
-                log_sms(r, status, details)
+                r["log_id"] = log_sms(r, status, details)
                 # Đã giao cho điện thoại (gửi được / chưa xác nhận) -> bỏ tích để bấm Gửi lần nữa không gửi trùng
                 if status not in RETRY_STATUSES:
                     r["selected"] = False
+            elif status in (gw.STATE_LABELS["Delivered"], NOT_DELIVERED) and r.get("log_id"):
+                update_log(r["log_id"], status, details)   # lịch sử: 1 dòng mỗi tin, sửa thành trạng thái mới nhất
             self._refresh_row(self.sending_idx[row_index])
 
     def _refresh_row(self, idx):

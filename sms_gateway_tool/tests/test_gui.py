@@ -135,7 +135,12 @@ def test_on_sms_result_unticks_delivered_rows(win):
     win.on_sms_result(2, main.UNCONFIRMED, "id=c", True)
     assert [r["selected"] for r in win.rows] == [False, True, False]
     assert win.progress.value() == 3
-    assert win.table.item(0, 8).text() == "Đã gửi"
+    assert win.table.item(0, 8).text() == "Đã gửi đi"
+    # Báo tới máy về sau: chỉ đổi trạng thái (không tính thêm tiến trình, không tích lại)
+    win.on_sms_result(0, "Đã nhận", "id=a", False)
+    assert win.table.item(0, 8).text() == "Đã tới máy"
+    win.on_sms_result(2, main.NOT_DELIVERED, "x", False)
+    assert win.progress.value() == 3 and win.rows[2]["selected"] is False
 
 
 def test_sms_text_dialog_blocks_multiple_segments(win):

@@ -62,6 +62,7 @@ STATUS_OK = "Đã gửi"
 STATUS_NOT_FOUND = "Không tìm thấy"
 STATUS_INVALID = "SĐT không hợp lệ"
 STATUS_ERROR = "Lỗi"
+STATUS_PARTIAL = "Gửi thiếu - kiểm tra Zalo trước khi gửi lại"   # khách đã nhận phần đầu: không tự gửi lại
 
 # ---- Cột "Thông báo" (chi tiết cho từng dòng) ----
 NOTE_NOT_FOUND = "Không tìm thấy"

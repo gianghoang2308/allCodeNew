@@ -30,9 +30,10 @@ class ImportTest {
 
     @Test
     fun statusLabels() {
-        assertEquals("Đã gửi", Status.label(Status.DELIVERED))
-        assertEquals("Đã gửi", Status.label(Status.SENT))
-        assertEquals("Chưa gửi", Status.label(Status.FAILED))
+        assertEquals("Đã tới máy", Status.label(Status.DELIVERED))
+        assertEquals("Đã gửi đi", Status.label(Status.SENT))
+        assertEquals("Gửi lỗi", Status.label(Status.FAILED))
+        assertEquals("Không tới máy", Status.label(Status.NOT_DELIVERED))
         assertEquals("Chưa xác nhận", Status.label(Status.UNCONFIRMED))
         assertEquals("Chưa gửi", Status.label(Status.WAITING))
         AppState.templates.value = Tpl.DEFAULT_TEMPLATES
@@ -42,12 +43,16 @@ class ImportTest {
             listOf("B", "HD2", "5", "1000", "0901234568", "Thành công"),
             listOf("C", "HD3", "5", "1000", "0901234569", ""),
             listOf("D", "HD4", "5", "1000", "0901234570", "Chưa xác nhận"),
+            listOf("E", "HD5", "5", "1000", "0901234571", "Đã tới máy"),
+            listOf("F", "HD6", "5", "1000", "0901234572", "Không tới máy"),
         ))
         val r = AppState.rows.value
-        assertEquals(listOf("Đã gửi", "Đã gửi", "Chưa gửi", "Chưa xác nhận"), r.map { Status.label(it.status) })
-        assertEquals(listOf(false, false, true, false), r.map { it.selected })
+        assertEquals(listOf("Đã gửi đi", "Đã gửi đi", "Chưa gửi", "Chưa xác nhận", "Đã tới máy", "Chưa gửi"),
+            r.map { Status.label(it.status) })
+        assertEquals(listOf(false, false, true, false, false, true), r.map { it.selected })
         assertEquals("Chưa xác nhận", AppState.exportRows().second[3].last())
-        assertEquals("Đã gửi", AppState.exportRows().second[0].last())
+        assertEquals("Đã gửi đi", AppState.exportRows().second[0].last())
+        assertEquals("Đã tới máy", AppState.exportRows().second[4].last())
         assertTrue(AppState.chips.value.none { it.first.contains("Trạng", ignoreCase = true) })
     }
 
@@ -68,10 +73,10 @@ class ImportTest {
         assertEquals("Nguyen A", row["Tên khách hàng"])
         assertEquals("0901234567", row["Số điện thoại"])
         assertEquals("a@x.vn", row["Email"])
-        assertEquals("Đã gửi", row["Trạng thái"])
+        assertEquals("Đã gửi đi", row["Trạng thái"])
         // Nhập lại file vừa xuất: dòng đã gửi vẫn giữ trạng thái, không bị chọn gửi lại.
         AppState.importTable("out.xlsx", listOf(h) + data)
-        assertEquals("Đã gửi", Status.label(AppState.rows.value[0].status))
+        assertEquals("Đã gửi đi", Status.label(AppState.rows.value[0].status))
         assertEquals(false, AppState.rows.value[0].selected)
     }
 

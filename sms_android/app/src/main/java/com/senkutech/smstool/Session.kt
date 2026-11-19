@@ -27,7 +27,8 @@ object Session {
             .put("id", c.id).put("phone", c.phone).put("name", c.name).put("case", c.case).put("due", c.due)
             .put("amount", c.amount).put("days", c.days).put("email", c.email).put("fields", JSONObject(c.fields))
             .put("message", c.message).put("template", c.template).put("selected", c.selected)
-            .put("status", c.status).put("detail", c.detail).toString()
+            .put("status", c.status).put("detail", c.detail)
+            .put("seq", c.seq).put("parts", c.parts).put("delivered", c.delivered).toString()
 
     /** null nếu không đọc được. Dòng đang "Đang gửi" lúc app bị tắt -> "Chưa xác nhận" (có thể khách đã nhận). */
     fun decode(text: String): Data? = runCatching {
@@ -48,6 +49,7 @@ object Session {
                 status = if (interrupted) Status.UNCONFIRMED else r.getString("status"),
                 detail = if (interrupted) "App bị tắt lúc đang gửi: kiểm tra app Tin nhắn trước khi gửi lại"
                          else r.getString("detail"),
+                seq = r.optLong("seq", 0), parts = r.optInt("parts", 0), delivered = r.optInt("delivered", 0),
             ))
         }
         Data(o.getString("file"), chips, rows)

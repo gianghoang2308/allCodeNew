@@ -73,7 +73,9 @@ def test_done_marks_and_auto_template(tmp_path):
                    ["B", "H2", "0911111112", -2, None, "da gui"],
                    ["C", "H3", "0911111113", 0, None, "Chưa xác nhận"],
                    ["D", "H4", "0911111114", 10, "Cảnh báo phí phạt", "Chưa gửi"],
-                   ["E", "H5", "0911111115", 10, None, "Đang gửi"]])
+                   ["E", "H5", "0911111115", 10, None, "Đang gửi"],
+                   ["F", "H6", "0911111116", 10, None, "Đã tới máy"],
+                   ["G", "H7", "0911111117", 10, None, "Đã gửi đi"]])
     rows, _ = main.load_excel(p, TPLS)
     assert [r["status"] for r in rows[:3]] == ["Đã gửi", "Đã gửi", main.UNCONFIRMED]
     assert [r["selected"] for r in rows[:4]] == [False, False, False, True]
@@ -83,6 +85,9 @@ def test_done_marks_and_auto_template(tmp_path):
     assert rows[3]["template"] == "Excel"
     # file xuất giữa lúc đang gửi: "Đang gửi" = đã giao cho điện thoại -> không tự tích gửi lại
     assert rows[4]["status"] == main.UNCONFIRMED and rows[4]["selected"] is False
+    # file kết quả bản mới: "Đã tới máy" / "Đã gửi đi" đọc lại đúng, không bị chọn gửi lại
+    assert [main.sent_label(r["status"]) for r in rows[5:]] == ["Đã tới máy", "Đã gửi đi"]
+    assert [r["selected"] for r in rows[5:]] == [False, False]
     assert all(r["rendered"] for r in rows)
 
 
@@ -124,8 +129,9 @@ def test_update_row_check():
 
 
 def test_sent_label():
-    assert main.sent_label("Đã gửi") == "Đã gửi"
-    assert main.sent_label("Đã nhận") == "Đã gửi"
+    assert main.sent_label("Đã gửi") == "Đã gửi đi"
+    assert main.sent_label("Đã nhận") == "Đã tới máy"
+    assert main.sent_label(main.NOT_DELIVERED) == "Không tới máy"
     assert main.sent_label(main.UNCONFIRMED) == main.UNCONFIRMED
     assert main.sent_label("Đang chờ điện thoại") == "Đang gửi"
     assert main.sent_label("Thất bại") == "Chưa gửi"

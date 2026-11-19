@@ -86,8 +86,11 @@ class SendService : Service() {
                 send(sms, c)
             } catch (e: Exception) {
                 AppState.untrack(id)
+                // Lỗi trước khi kịp đánh dấu lần gửi mới thì không gắn mã lần gửi cũ (lịch sử gộp nhầm vào lần trước)
+                val cur = AppState.rows.value.firstOrNull { it.id == id } ?: c
+                val seq = if (cur.status == Status.SENDING) cur.seq else 0L
                 AppState.update(id) { it.copy(status = Status.FAILED, detail = e.message ?: e.toString(), selected = true) }
-                AppState.log(c, Status.FAILED, e.message ?: e.toString())
+                AppState.log(cur, Status.FAILED, e.message ?: e.toString(), seq)
             }
             AppState.progress.value = (n + 1) to ids.size
             notify(n + 1, ids.size)
@@ -180,19 +183,32 @@ class SmsResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getIntExtra("row", -1)
         val seq = intent.getLongExtra("seq", -1)
-        when (intent.action) {
-            SendService.ACTION_SENT -> {
-                val ok = resultCode == Activity.RESULT_OK
-                AppState.onSent(id, seq, ok, if (ok) "" else errorText(resultCode, intent.getIntExtra("errorCode", -1)))
-            }
-            SendService.ACTION_DELIVERED -> {
-                val pdu = intent.getByteArrayExtra("pdu")
-                val status = pdu?.let { runCatching { SmsMessage.createFromPdu(it, intent.getStringExtra("format"))?.status }.getOrNull() }
-                when {
-                    status == null || status == 0 -> AppState.onDelivered(id, seq, true)
-                    status in 32..63 -> Unit   // nhà mạng đang thử gửi lại, chờ báo cáo tiếp
-                    else -> AppState.onDelivered(id, seq, false)
+        val code = resultCode
+        // Báo tới máy khách có thể về sau nhiều phút/giờ, lúc Android đã tắt app: mở lại AppState, chờ đọc xong danh
+        // sách đã lưu rồi mới cập nhật, ghi file ngay (process có thể bị tắt tiếp ngay sau đó).
+        AppState.init(context)
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.Default).launch {
+            try {
+                AppState.awaitLoaded()
+                when (intent.action) {
+                    SendService.ACTION_SENT -> {
+                        val ok = code == Activity.RESULT_OK
+                        AppState.onSent(id, seq, ok, if (ok) "" else errorText(code, intent.getIntExtra("errorCode", -1)))
+                    }
+                    SendService.ACTION_DELIVERED -> {
+                        val pdu = intent.getByteArrayExtra("pdu")
+                        val status = pdu?.let { runCatching { SmsMessage.createFromPdu(it, intent.getStringExtra("format"))?.status }.getOrNull() }
+                        when (deliveryResult(status)) {
+                            true -> AppState.onDelivered(id, seq, true)
+                            false -> AppState.onDelivered(id, seq, false)
+                            null -> Unit   // nhà mạng đang thử gửi lại, chờ báo cáo tiếp
+                        }
+                    }
                 }
+                AppState.saveNow()
+            } finally {
+                pending.finish()
             }
         }
     }
@@ -206,4 +222,15 @@ class SmsResultReceiver : BroadcastReceiver() {
         SmsManager.RESULT_ERROR_SHORT_CODE_NOT_ALLOWED, SmsManager.RESULT_ERROR_SHORT_CODE_NEVER_ALLOWED -> "Không cho gửi tới đầu số ngắn"
         else -> "Lỗi gửi (mã $code${if (extra >= 0) "/$extra" else ""})"
     } + if (code == SmsManager.RESULT_ERROR_GENERIC_FAILURE && extra >= 0) " [mã $extra]" else ""
+}
+
+/**
+ * TP-Status của báo cáo tới máy (3GPP 23.040): 0x00-0x1F đã tới (0x01/0x02 = đã chuyển tiếp / đã thay thế cũng là tới),
+ * 0x20-0x3F nhà mạng còn đang thử (chưa kết luận) -> null, còn lại (0x40+) = không tới. Không đọc được -> coi là tới.
+ */
+internal fun deliveryResult(status: Int?): Boolean? = when {
+    status == null -> true
+    status in 0..31 -> true
+    status in 32..63 -> null
+    else -> false
 }

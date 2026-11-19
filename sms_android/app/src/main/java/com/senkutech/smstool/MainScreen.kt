@@ -102,8 +102,11 @@ private val FAILED_BG = Color(0xFFFEE2E2)
 
 private enum class Screen { Main, Templates, History, ChangeKey, Device }
 
+private val TEAL = Color(0xFF0E7490)
+
 private fun statusColor(s: String) = when (s) {
-    Status.SENT, Status.DELIVERED -> GREEN
+    Status.DELIVERED -> GREEN
+    Status.SENT -> TEAL   // mới rời SIM, chưa chắc khách đã nhận
     Status.FAILED, Status.NOT_DELIVERED -> RED
     Status.UNCONFIRMED -> AMBER
     Status.SENDING -> BLUE
@@ -398,6 +401,7 @@ fun MainScreen(
     }
     confirm?.let { chosen ->
         val parts = chosen.sumOf { Tpl.smsInfo(it.rendered).parts }
+        val long = chosen.map { Tpl.smsInfo(it.rendered).parts }.filter { it > 2 }
         // SIM đã chọn bị tháo / đổi -> dùng SIM mặc định, đúng như màn hình đang hiện
         val sendSim = if (sims.any { it.id == simId }) simId else -1
         val delay = AppState.delaySeconds
@@ -408,6 +412,8 @@ fun MainScreen(
                 Text("Gửi ${chosen.size} SMS (tổng $parts tin, tính phí theo nhà mạng)\n" +
                     "qua ${sims.firstOrNull { it.id == sendSim }?.label ?: "SIM mặc định"}, giãn cách $delay giây/tin.\n" +
                     "Thời gian ước tính: ~${(chosen.size - 1).coerceAtLeast(0) * delay / 60} phút.\n\n" +
+                    (if (long.isEmpty()) "" else "⚠ ${long.size} người có tin dài (mỗi người ${long.min()}–${long.max()} SMS): " +
+                        "tốn tiền gấp nhiều lần, SIM dễ hết tiền giữa chừng. Nên rút ngắn mẫu hoặc bật Gửi không dấu.\n\n") +
                     "Nếu Android hỏi “cho phép gửi nhiều tin nhắn”, hãy chọn Luôn cho phép." +
                     (if (Device.batteryOk(ctx)) "" else "\n\n⚠ Máy chưa tắt tối ưu pin cho app: tắt màn hình lâu có thể bị dừng giữa chừng. " +
                         "Vào ⋮ › Cài đặt cho máy để chỉnh."))

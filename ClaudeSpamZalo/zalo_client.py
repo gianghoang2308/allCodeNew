@@ -24,6 +24,22 @@ class LoginCancelled(Exception):
     """Bấm Dừng trong lúc chờ cửa sổ quét QR của tài khoản khác đóng lại."""
 
 
+class PartialSend(Exception):
+    """Khách đã nhận phần đầu tin, phần sau không gửi được: KHÔNG gửi lại cả tin (khách nhận trùng đoạn đầu)."""
+
+
+def _letters(s: str) -> str:
+    """Chỉ giữ chữ + số (bỏ khoảng trắng, nbsp, dấu câu, emoji) để so nội dung ô soạn với tin cần gửi:
+    Zalo đổi khoảng trắng thành nbsp, ':)' thành ảnh emoji... nên so nguyên chuỗi dễ báo sai."""
+    return "".join(ch for ch in s.lower() if ch.isalnum())
+
+
+def _marks(text: str) -> tuple[str, str]:
+    """(đầu, cuối) tin: 20 chữ/số đầu và cuối, dùng để biết tin đã vào ô soạn đủ / đã rời ô soạn."""
+    t = _letters(text)
+    return t[:20], t[-20:]
+
+
 # Cả chương trình chỉ 1 cửa sổ quét QR mỗi lúc (nhiều cửa sổ QR cùng lúc dễ quét nhầm điện thoại).
 # Trình duyệt có cửa sổ luôn mở NGOÀI màn hình; đã đăng nhập thì đưa cửa sổ ra ngay (không chờ ai), cần quét QR
 # thì phải giữ cổng này mới được đưa cửa sổ ra. qr_owner() = tài khoản đang hiện cửa sổ QR (GUI đọc để báo/chặn).
@@ -262,50 +278,87 @@ class ZaloClient:
 
     def _type_and_send(self, message: str) -> None:
         page = self.page
-        box = page.locator(cfg.SEL_MESSAGE_BOX).last
+        # Giữ đúng ô soạn tìm được lúc đầu: dán tin dài có thể làm Zalo mở thêm ô nhập khác (chú thích, xem trước
+        # link), lúc đó locator(...).last trỏ sang ô khác và kiểm tra nhầm ô.
+        box = page.locator(cfg.SEL_MESSAGE_BOX).last.element_handle(timeout=5000)
         box.click()
+        self._clear_box()   # bản nháp / phần tin còn kẹt từ lần trước không được nối vào tin này
         text = message.replace("\r\n", "\n")
-        lines = text.split("\n")
-        filled = [l.strip() for l in lines if l.strip()]
-        # Đoạn đầu / đoạn cuối tin: dùng để kiểm tra tin đã vào ô soạn đủ, và đã rời ô soạn sau khi gửi.
-        # Không so ô rỗng để chữ gợi ý của ô soạn không bị tính nhầm.
-        head = filled[0][:20] if filled else ""
-        tail = filled[-1][-20:] if filled else ""
+        head, tail = _marks(text)
 
         # Dán cả tin 1 lần (sự kiện paste giả, không đụng clipboard của máy). Gõ từng dòng + Shift+Enter
         # làm Zalo đôi khi gửi tin đi giữa chừng ở chỗ dòng trống -> người nhận chỉ thấy đoạn đầu.
-        if not self._paste(box, text, tail):
+        if not self._paste(box, text, head, tail):
             log.info("Không dán được tin, chuyển sang gõ từng dòng")
             box.click()
-            page.keyboard.press("Control+A")
-            page.keyboard.press("Delete")
+            self._clear_box()
+            # Bỏ dòng trống (chỗ Zalo hay gửi tin đi giữa chừng), các dòng có chữ vẫn xuống dòng như cũ
+            lines = [l for l in text.split("\n") if l.strip()]
             for i, line in enumerate(lines):
-                if line:
-                    page.keyboard.insert_text(line)
+                page.keyboard.insert_text(line)
                 if i < len(lines) - 1:
                     page.keyboard.press("Shift+Enter")   # xuống dòng, không gửi
+            if not self._box_has(box, head, tail, wait=2.0):
+                self._clear_box()
+                raise RuntimeError("Không nhập được tin vào ô soạn Zalo")
         time.sleep(random.uniform(0.5, 0.9))
         page.keyboard.press("Enter")
-        time.sleep(0.7)
-        # Zalo không gửi (vd. tin quá dài) hoặc gửi thiếu (phần sau còn kẹt lại) thì chữ vẫn nằm trong ô soạn
-        # -> báo lỗi thay vì ghi "Đã gửi".
-        marks = [m for m in (head, tail) if m]
-        if marks:
-            for _ in range(6):
-                try:
-                    left = box.inner_text(timeout=1000) or ""
-                except PWTimeout:
-                    return   # ô soạn đã được thay mới sau khi gửi
-                if not any(m in left for m in marks):
-                    return
-                time.sleep(0.5)
-            if head and head in left:
-                log.warning("Tin vẫn nằm trong ô soạn sau khi bấm Enter (%d ký tự)", len(message))
-                raise RuntimeError(f"Zalo không gửi tin ({len(message)} ký tự) - có thể tin quá dài")
-            log.warning("Phần cuối tin còn kẹt trong ô soạn sau khi bấm Enter: %r", left[:200])
-            raise RuntimeError("Zalo gửi thiếu nội dung (phần sau tin còn kẹt trong ô soạn)")
+        self._confirm_sent(head, tail, len(message))
 
-    def _paste(self, box, text: str, tail: str) -> bool:
+    def _confirm_sent(self, head: str, tail: str, length: int) -> None:
+        """Zalo không gửi (vd. tin quá dài) hoặc gửi thiếu (phần sau còn kẹt lại) thì chữ vẫn nằm trong ô soạn
+        -> báo lỗi thay vì ghi "Đã gửi". Phần sau còn kẹt thì bấm Enter gửi nốt (khách nhận đủ, thành 2 tin)."""
+        if not head and not tail:
+            return
+        left = self._wait_box_cleared(head, tail)
+        if left is None:
+            return
+        if head and head in left:
+            log.warning("Tin vẫn nằm trong ô soạn sau khi bấm Enter (%d ký tự)", length)
+            self._clear_box()
+            raise RuntimeError(f"Zalo không gửi tin ({length} ký tự) - có thể tin quá dài")
+        log.warning("Phần cuối tin còn kẹt trong ô soạn, bấm Enter gửi nốt: %r", left[:200])
+        self.page.keyboard.press("Enter")
+        if self._wait_box_cleared(head, tail) is None:
+            return
+        self._clear_box()   # không để phần kẹt bị nối vào tin của khách sau
+        raise PartialSend("Đã gửi 1 phần tin, phần sau không gửi được - kiểm tra Zalo trước khi gửi lại")
+
+    def _wait_box_cleared(self, head: str, tail: str) -> str | None:
+        """Chờ tin rời ô soạn (~3 giây). None nếu đã rời; còn kẹt thì trả về chữ (đã lọc) đang nằm trong ô."""
+        marks = [m for m in (head, tail) if m]
+        left = ""
+        for _ in range(7):
+            time.sleep(0.5)
+            try:
+                raw = self.page.locator(cfg.SEL_MESSAGE_BOX).last.inner_text(timeout=1000) or ""
+            except PWTimeout:
+                return None   # ô soạn đã được thay mới sau khi gửi
+            left = _letters(raw)
+            if not any(m in left for m in marks):
+                return None
+        return left
+
+    def _clear_box(self) -> None:
+        self.page.keyboard.press("Control+A")
+        self.page.keyboard.press("Delete")
+
+    @staticmethod
+    def _box_has(box, head: str, tail: str, wait: float) -> bool:
+        """Ô soạn đã chứa cả đầu lẫn cuối tin chưa (chờ tối đa `wait` giây: tin dài hiện ra chậm)."""
+        end = time.monotonic() + wait
+        while True:
+            try:
+                now = _letters(box.inner_text() or "")
+                if head in now and tail in now:
+                    return True
+            except Exception:   # ô soạn đang vẽ lại: thử lại tới hết giờ chờ
+                pass
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.3)
+
+    def _paste(self, box, text: str, head: str, tail: str) -> bool:
         """Dán `text` vào ô soạn bằng sự kiện paste; True nếu cả tin đã nằm trong ô soạn."""
         try:
             box.evaluate(
@@ -317,11 +370,11 @@ class ZaloClient:
                 }""",
                 text,
             )
-            time.sleep(0.5)
-            return not tail or tail in (box.inner_text(timeout=2000) or "")
-        except Exception as e:   # trình duyệt không hỗ trợ / ô soạn đổi -> quay về cách gõ cũ
+        except Exception as e:   # trình duyệt không hỗ trợ / ô soạn đổi -> quay về cách gõ
             log.info("Dán tin lỗi: %s", e)
             return False
+        # Chờ đủ lâu (tin dài hiện chậm) để khỏi xóa đi gõ lại trong khi tin dán vẫn đang hiện ra -> tin bị đôi
+        return self._box_has(box, head, tail, wait=3.0)
 
     def _clear_search(self) -> None:
         try:

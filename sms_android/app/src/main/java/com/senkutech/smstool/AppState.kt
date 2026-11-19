@@ -29,19 +29,29 @@ object Status {
     const val NOT_DELIVERED = "Không tới máy khách"
     const val UNCONFIRMED = "Chưa xác nhận"
     val SUCCESS = setOf(SENT, DELIVERED)
-    const val DONE = "Đã gửi"
-    const val NOT_DONE = "Chưa gửi"
-    private val DONE_MARKS = setOf("đã gửi", "da gui", "đã nhận", "thành công", "thanh cong")
 
-    /** Trạng thái hiện cho người dùng / ghi ra Excel: Đã gửi / Đang gửi / Chưa xác nhận / Chưa gửi. */
+    // Nhãn hiện cho người dùng / ghi ra Excel. "Đã gửi đi" = SIM đã gửi, nhà mạng CHƯA báo tới máy khách
+    // (khách có thể chưa nhận); chỉ "Đã tới máy" mới chắc chắn khách đã nhận.
+    const val L_SENT = "Đã gửi đi"
+    const val L_DELIVERED = "Đã tới máy"
+    const val L_NOT_DELIVERED = "Không tới máy"
+    const val L_FAILED = "Gửi lỗi"
+    const val NOT_DONE = "Chưa gửi"
+    private val SENT_MARKS = setOf("đã gửi", "da gui", "đã gửi đi", "da gui di", "thành công", "thanh cong")
+    private val DELIVERED_MARKS = setOf("đã nhận", "da nhan", "đã tới máy", "da toi may")
+
     fun label(s: String) = when (s) {
-        in SUCCESS -> DONE
+        SENT -> L_SENT
+        DELIVERED -> L_DELIVERED
+        NOT_DELIVERED -> L_NOT_DELIVERED
+        FAILED -> L_FAILED
         SENDING -> SENDING
         UNCONFIRMED -> UNCONFIRMED
         else -> NOT_DONE
     }
 
-    fun isDoneMark(s: String) = Tpl.norm(s) in DONE_MARKS
+    fun isDoneMark(s: String) = Tpl.norm(s).let { it in SENT_MARKS || it in DELIVERED_MARKS }
+    fun isDeliveredMark(s: String) = Tpl.norm(s) in DELIVERED_MARKS
     fun isUnconfirmedMark(s: String) = Tpl.norm(s) == Tpl.norm(UNCONFIRMED)
 }
 
@@ -63,6 +73,11 @@ data class Customer(
     val detail: String = "",
     val rendered: String = "",
     val error: String = "",
+    /** Lần gửi gần nhất: mã lần gửi, số phần SMS, số phần nhà mạng đã báo tới máy khách. Lưu trong session.json
+     *  để báo nhận về trễ (app đã bị Android tắt) vẫn cập nhật được đúng dòng. */
+    val seq: Long = 0,
+    val parts: Int = 0,
+    val delivered: Int = 0,
 ) {
     /** Giá trị biến {name}; null nếu file không có cột tương ứng. */
     fun value(name: String): String? = fields[Tpl.fieldFor(name) ?: Tpl.norm(name)]
@@ -110,6 +125,12 @@ object AppState {
 
     /** Chưa đọc xong danh sách đã lưu thì không ghi (tránh ghi đè danh sách cũ bằng danh sách rỗng). */
     @Volatile private var loaded = false
+
+    /** Chờ đọc xong session.json (báo nhận về lúc app vừa được mở lại để nhận nó). */
+    suspend fun awaitLoaded(maxMs: Long = 10_000) {
+        var waited = 0L
+        while (!loaded && waited < maxMs) { delay(50); waited += 50 }
+    }
 
     private fun loadSession() {
         try { readSession() } finally { loaded = true }
@@ -224,7 +245,8 @@ object AppState {
                 due = fields["han"].orEmpty(), amount = fields["sotien"].orEmpty(), days = fields["songay"].orEmpty(),
                 email = fields["email"].orEmpty(), fields = fields, message = message, template = template,
                 selected = !done && !unsure,
-                status = if (done) Status.SENT else if (unsure) Status.UNCONFIRMED else Status.WAITING,
+                status = if (done) (if (Status.isDeliveredMark(cell(statusCol))) Status.DELIVERED else Status.SENT)
+                         else if (unsure) Status.UNCONFIRMED else Status.WAITING,
                 detail = if (done) "Đã gửi (theo file Excel)" else if (unsure) "Theo file Excel: kiểm tra app Tin nhắn trước khi gửi lại" else "",
             ))
         }
@@ -332,7 +354,7 @@ object AppState {
     fun nextSeq() = seq.incrementAndGet()
 
     private class Track(val seq: Long, val parts: Int) {
-        var sent = 0; var failed = 0; var error = ""; var delivered = 0; var undelivered = 0
+        var sent = 0; var failed = 0; var error = ""
     }
     private val tracks = ConcurrentHashMap<Int, Track>()
 
@@ -345,7 +367,7 @@ object AppState {
     fun track(id: Int, seq: Long, parts: Int) {
         tracks[id] = Track(seq, parts)
         // Đã giao cho SmsManager -> bỏ tích để bấm Gửi lần nữa không gửi trùng (gửi lỗi sẽ tích lại)
-        update(id) { it.copy(status = Status.SENDING, detail = "", selected = false) }
+        update(id) { it.copy(status = Status.SENDING, detail = "", selected = false, seq = seq, parts = parts, delivered = 0) }
     }
 
     fun onSent(id: Int, seq: Long, ok: Boolean, error: String) {
@@ -355,24 +377,37 @@ object AppState {
             t.sent + t.failed == t.parts
         }
         if (!done) return
-        val status = if (t.failed == 0) Status.SENT else Status.FAILED
-        update(id) { it.copy(status = status, detail = if (t.failed == 0) "${t.parts} tin" else t.error,
-                             selected = t.failed > 0) }
-        rows.value.firstOrNull { it.id == id }?.let { log(it, status, if (t.failed == 0) "" else t.error) }
-        if (t.failed > 0) tracks.remove(id)
+        tracks.remove(id)   // báo tới máy khách (có thể về rất trễ) đọc theo dòng trong danh sách, không cần Track
+        var changed: Customer? = null
+        rows.update { list -> changed = null; list.map { c ->
+            if (c.id != id || c.seq != seq) c
+            else if (t.failed > 0) c.copy(status = Status.FAILED, detail = t.error, selected = true).also { changed = it }
+            // Báo tới máy về trước báo đã gửi (hiếm): giữ "Đã tới máy"
+            else if (c.status == Status.DELIVERED || c.status == Status.NOT_DELIVERED) c
+            else c.copy(status = Status.SENT, detail = "${t.parts} tin · chờ nhà mạng báo tới máy khách").also { changed = it }
+        } }
+        changed?.let { log(it, it.status, if (t.failed == 0) "" else t.error) }
     }
 
+    /**
+     * Nhà mạng báo 1 phần tin đã tới / không tới máy khách. Tin nhiều phần: chỉ cần 1 phần không tới là báo
+     * "Không tới máy" ngay (không chờ đủ báo cáo các phần còn lại - nhiều khi nhà mạng không bao giờ gửi về).
+     */
     fun onDelivered(id: Int, seq: Long, ok: Boolean) {
-        val t = tracks[id]?.takeIf { it.seq == seq } ?: return
-        val done = synchronized(t) {
-            if (ok) t.delivered++ else t.undelivered++
-            t.delivered + t.undelivered == t.parts
-        }
-        if (!done) return
-        tracks.remove(id)
-        val status = if (t.undelivered == 0) Status.DELIVERED else Status.NOT_DELIVERED
-        update(id) { it.copy(status = status, detail = if (status == Status.NOT_DELIVERED) "Nhà mạng báo tin không tới máy khách" else it.detail) }
-        rows.value.firstOrNull { it.id == id }?.let { log(it, status, "") }
+        var changed: Customer? = null
+        rows.update { list -> changed = null; list.map { c ->   // lambda có thể chạy lại khi tranh chấp: tính lại từ đầu
+            if (c.id != id || c.seq != seq || c.status == Status.NOT_DELIVERED || c.status == Status.FAILED) c
+            else if (!ok) c.copy(status = Status.NOT_DELIVERED,
+                detail = "Nhà mạng báo tin không tới máy khách" + if (c.parts > 1) " (ít nhất 1 trong ${c.parts} phần)" else "")
+                .also { changed = it }
+            else {
+                val d = c.delivered + 1
+                if (d >= c.parts.coerceAtLeast(1) && c.status != Status.DELIVERED)
+                    c.copy(delivered = d, status = Status.DELIVERED, detail = "${c.parts} tin · đã tới máy khách").also { changed = it }
+                else c.copy(delivered = d)
+            }
+        } }
+        changed?.let { log(it, it.status, "") }
     }
 
     /** Hết thời gian chờ mà điện thoại chưa báo kết quả gửi. */
@@ -390,17 +425,42 @@ object AppState {
 
     private val TS = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss")
 
+    /** Ghi 1 dòng lịch sử. seq = mã lần gửi (0 = không gắn với lần gửi nào): các dòng cùng lần gửi gộp lại khi xem. */
     @Synchronized
-    fun log(c: Customer, status: String, details: String) {
+    fun log(c: Customer, status: String, details: String, seq: Long = c.seq) {
         runCatching {
-            historyFile.appendText(JSONObject()
-                .put("time", LocalDateTime.now().format(TS)).put("phone", c.phone).put("name", c.name)
-                .put("case", c.case).put("message", c.rendered).put("status", status).put("details", details)
-                .toString() + "\n")
+            historyFile.appendText(historyLine(LocalDateTime.now().format(TS), c, status, details, seq) + "\n")
         }
     }
 
-    fun history(limit: Int = 300): List<JSONObject> = runCatching {
-        historyFile.readLines().takeLast(limit).reversed().mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
-    }.getOrDefault(emptyList())
+    internal fun historyLine(time: String, c: Customer, status: String, details: String, seq: Long): String = JSONObject()
+        .put("time", time).put("phone", c.phone).put("name", c.name).put("case", c.case).put("message", c.rendered)
+        .put("status", status).put("details", details).put("row", c.id).put("seq", seq).toString()
+
+    fun history(limit: Int = 300): List<JSONObject> = runCatching { mergeHistory(historyFile.readLines(), limit) }
+        .getOrDefault(emptyList())
+
+    /**
+     * Mỗi tin 1 dòng (mới nhất trước): "đã gửi đi" rồi "đã tới máy" / "không tới máy" của cùng 1 lần gửi gộp thành 1,
+     * giữ giờ gửi và trạng thái sau cùng. Dòng của bản cũ (chưa có seq) giữ nguyên.
+     */
+    internal fun mergeHistory(lines: List<String>, limit: Int): List<JSONObject> {
+        val out = ArrayList<JSONObject>()
+        val bySend = HashMap<String, JSONObject>()
+        for (line in lines.takeLast(limit * 3)) {
+            val o = runCatching { JSONObject(line) }.getOrNull() ?: continue
+            val seq = o.optLong("seq", 0)
+            if (seq > 0) {
+                val key = "${o.optInt("row")}:$seq"
+                val first = bySend[key]
+                if (first != null) {
+                    first.put("status", o.optString("status")).put("details", o.optString("details"))
+                    continue
+                }
+                bySend[key] = o
+            }
+            out += o
+        }
+        return out.takeLast(limit).reversed()
+    }
 }
