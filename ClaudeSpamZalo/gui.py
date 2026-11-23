@@ -665,7 +665,7 @@ class AccountTab(ctk.CTkFrame):
         iid = str(idx)
         if self.tree.exists(iid):
             self.tree.set(iid, "trangthai", self.store.status_text(idx))   # Đã gửi / Đang gửi... / Chưa gửi (kèm lý do lỗi)
-            if status in (cfg.STATUS_OK, cfg.STATUS_PARTIAL):   # gửi xong (kể cả gửi thiếu) tự bỏ tích -> bấm Gửi lần nữa chỉ gửi các dòng lỗi còn tích, không gửi trùng
+            if status == cfg.STATUS_OK:   # gửi xong tự bỏ tích -> bấm Gửi lần nữa chỉ gửi các dòng lỗi còn tích, không gửi trùng
                 self.tree.set(iid, "check", UNCHECKED)
             self.tree.item(iid, tags=self._row_tags(idx))
 

@@ -46,7 +46,7 @@ DEFAULT_HEADLESS = True   # gửi tin bằng trình duyệt chạy ẩn; tự hi
 # ---- Thời gian ----
 DEFAULT_DELAY = 15        # giây giữa 2 tin
 MIN_DELAY = 5
-DELAY_JITTER = 0          # cộng thêm ngẫu nhiên 0..N giây (0 = chờ đúng số giây đã chỉnh)
+DELAY_JITTER = 5          # cộng thêm ngẫu nhiên 0..5 giây
 # Zalo không công bố giới hạn ký tự tin nhắn cá nhân -> chỉ cảnh báo mềm trong ô soạn tin.
 # Tin thực sự không gửi được sẽ bị zalo_client phát hiện (chữ còn nằm trong ô soạn) và báo lỗi.
 LONG_MESSAGE_CHARS = 2000
@@ -62,7 +62,6 @@ STATUS_OK = "Đã gửi"
 STATUS_NOT_FOUND = "Không tìm thấy"
 STATUS_INVALID = "SĐT không hợp lệ"
 STATUS_ERROR = "Lỗi"
-STATUS_PARTIAL = "Gửi thiếu - kiểm tra Zalo trước khi gửi lại"   # khách đã nhận phần đầu: không tự gửi lại
 
 # ---- Cột "Thông báo" (chi tiết cho từng dòng) ----
 NOTE_NOT_FOUND = "Không tìm thấy"

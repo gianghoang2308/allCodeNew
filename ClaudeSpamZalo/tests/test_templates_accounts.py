@@ -82,12 +82,9 @@ def test_sms_zalo_use_the_same_source_templates():
 def test_shipped_templates_json_parses():
     shipped = cfg.Path(__file__).resolve().parent.parent / "templates.json"
     data = json.loads(shipped.read_text(encoding="utf-8"))
-    # Mỗi mục là mẫu (name + text) hoặc dấu "đã xóa mẫu mặc định" ({builtin_id, deleted})
-    assert isinstance(data, list) and data
-    assert all({"name", "text"} <= set(t) or (t.get("builtin_id") and t.get("deleted")) for t in data)
+    assert isinstance(data, list) and all({"name", "text"} <= set(t) for t in data)
     cfg.TEMPLATES_FILE.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    loaded = templates.load()
-    assert loaded and all(t["name"] and t["text"] for t in loaded)
+    assert len(templates.load()) == 15
 
 
 # ---------------- accounts ----------------

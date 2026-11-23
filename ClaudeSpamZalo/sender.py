@@ -8,7 +8,7 @@ from pathlib import Path
 
 import config as cfg
 from data_store import ContactStore, is_valid_phone
-from zalo_client import ContactNotFound, PartialSend, ZaloClient
+from zalo_client import ContactNotFound, ZaloClient
 
 log = logging.getLogger(__name__)
 
@@ -165,10 +165,6 @@ class BatchSender:
                     self._set(idx, cfg.STATUS_NOT_FOUND, save=True)
                     failed += 1
                     log.warning("Không tìm thấy %s", phone)
-                except PartialSend as e:
-                    self._set(idx, cfg.STATUS_PARTIAL, save=True)
-                    failed += 1
-                    log.error("Gửi thiếu %s: %s", phone, e)
                 except Exception as e:
                     self._set(idx, cfg.STATUS_ERROR, save=True)
                     failed += 1
