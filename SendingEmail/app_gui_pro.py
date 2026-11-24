@@ -375,9 +375,6 @@ class TemplatePanel(ctk.CTkFrame):
                       command=lambda: self.app.random_templates(
                           [t for t in self.templates if t.get("group", "notice") == self.group])
                       ).pack(fill="x", padx=10, pady=(4, 4))
-        # Chỉ hiện khi đã xóa bớt mẫu có sẵn
-        self.btn_restore = ctk.CTkButton(self, text="↺ Khôi phục mẫu có sẵn đã xóa", fg_color="#7f8c8d",
-                                         hover_color="#95a5a6", command=self.restore)
         self.render()
 
     def set_group(self, key: str):
@@ -404,17 +401,11 @@ class TemplatePanel(ctk.CTkFrame):
             self.bodies.append((body, t))
             row = ctk.CTkFrame(card, fg_color="transparent")
             row.pack(fill="x", padx=6, pady=6)
-            actions = [("Sao chép", "#1f6aa5", self.copy), ("Áp dụng", "#27ae60", self.apply)]
-            if not t.get("builtin_id"):
-                actions.append(("Sửa", "#34495e", self.edit))
-            actions.append(("Xóa", "#c0392b", self.remove))   # mẫu nào cũng xóa được, kể cả mẫu có sẵn
+            actions = [("Sao chép", "#1f6aa5", self.copy), ("Áp dụng", "#27ae60", self.apply),
+                       ("Sửa", "#34495e", self.edit), ("Xóa", "#c0392b", self.remove)]
             for text, color, cmd in actions:
                 ctk.CTkButton(row, text=text, width=58, height=26, fg_color=color, font=ctk.CTkFont(size=12),
                               command=lambda c=cmd, n=i: c(n)).pack(side="left", padx=2, expand=True, fill="x")
-        if et.deleted_builtins(self.templates):
-            self.btn_restore.pack(fill="x", padx=10, pady=(0, 10))
-        else:
-            self.btn_restore.pack_forget()
         self.update_customer()
 
     def update_customer(self):
@@ -449,6 +440,9 @@ class TemplatePanel(ctk.CTkFrame):
     def _name_taken(self, name: str, skip: dict | None = None) -> bool:
         if any(t is not skip and t["name"] == name for t in self.templates):
             messagebox.showwarning("Trùng tên", "Tên mẫu đã tồn tại. Hãy chọn tên khác.")
+            return True
+        if name in et.LEGACY_DEFAULT_NAMES:   # tên mẫu cũ đã bỏ: lúc đọc file sẽ bị bỏ -> mẫu tự biến mất
+            messagebox.showwarning("Trùng tên", "Tên này trùng tên mẫu cũ đã bỏ. Hãy chọn tên khác.")
             return True
         return False
 
@@ -491,15 +485,8 @@ class TemplatePanel(ctk.CTkFrame):
 
     def remove(self, i: int):
         t = self.templates[i]
-        note = "\n(Mẫu có sẵn: lấy lại bằng nút \"Khôi phục mẫu có sẵn đã xóa\")" if t.get("builtin_id") else ""
-        if messagebox.askyesno("Xóa mẫu", f"Xóa mẫu \"{t['name']}\"?{note}"):
+        if messagebox.askyesno("Xóa mẫu", f"Xóa mẫu \"{t['name']}\"?"):
             del self.templates[i]
-            self._save()
-
-    def restore(self):
-        n = len(et.deleted_builtins(self.templates))
-        if n and messagebox.askyesno("Khôi phục mẫu", f"Khôi phục {n} mẫu có sẵn đã xóa?"):
-            self.templates = et.restore_builtins(self.templates)
             self._save()
 
 

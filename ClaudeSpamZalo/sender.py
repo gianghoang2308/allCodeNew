@@ -89,12 +89,11 @@ class BatchSender:
         if self.on_delay:
             self.on_delay(0, 0)
 
-    def _set(self, idx: int, status: str, save: bool = False) -> None:
+    def _set(self, idx: int, status: str) -> None:
+        """Chỉ cập nhật trạng thái trong bộ nhớ; KHÔNG tự ghi file Excel (gửi xong GUI hỏi có lưu không)."""
         self.store.set_status(idx, status)
         if self.on_status:
             self.on_status(idx, status)
-        if save:
-            self.store.save()
 
     # ---------- giới hạn tin / giờ ----------
     def _prune_history(self) -> None:
@@ -146,7 +145,7 @@ class BatchSender:
 
                 phone = self.store.phone(idx)
                 if not is_valid_phone(phone):
-                    self._set(idx, cfg.STATUS_INVALID, save=True)
+                    self._set(idx, cfg.STATUS_INVALID)
                     failed += 1
                     continue
 
@@ -157,16 +156,16 @@ class BatchSender:
                 self._set(idx, cfg.STATUS_SENDING)
                 try:
                     client.send_message(phone, self.store.render_message(idx))
-                    self._set(idx, cfg.STATUS_OK, save=True)
+                    self._set(idx, cfg.STATUS_OK)
                     self._record_sent()
                     success += 1
                     log.info("OK  %s", phone)
                 except ContactNotFound:
-                    self._set(idx, cfg.STATUS_NOT_FOUND, save=True)
+                    self._set(idx, cfg.STATUS_NOT_FOUND)
                     failed += 1
                     log.warning("Không tìm thấy %s", phone)
                 except Exception as e:
-                    self._set(idx, cfg.STATUS_ERROR, save=True)
+                    self._set(idx, cfg.STATUS_ERROR)
                     failed += 1
                     # Thay đổi ở đây: In chi tiết lỗi ra màn hình CMD
                     log.error("Lỗi khi gửi %s: %s", phone, str(e))

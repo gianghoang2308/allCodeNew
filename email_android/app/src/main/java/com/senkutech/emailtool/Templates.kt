@@ -78,159 +78,38 @@ object Tpl {
     val EXPORT_HEADERS = STANDARD_HEADERS + "Trạng thái"
     val DEFAULT_CHIPS: List<Pair<String, String>> = PLACEHOLDER_LABELS.toList()
 
-    /** Bộ mẫu cũ (bản trước): chỉ dùng để nhận ra và bỏ các mẫu mặc định cũ khi đọc file đã lưu. */
-    private val LEGACY_TEMPLATES = listOf(
-        EmailTemplate("Nhắc trước hạn",
-            "Thông báo sắp đến hạn thanh toán hợp đồng {mahd}",
-            "Kính gửi Quý khách {hoten},\n\nChúng tôi xin thông báo hợp đồng số {mahd} của Quý khách sẽ đến hạn thanh toán vào ngày {han}, với số tiền {sotien} đồng.\n\nQuý khách vui lòng sắp xếp thanh toán đúng hạn để tránh phát sinh phí phạt chậm trả. Xin chân thành cảm ơn Quý khách đã đồng hành cùng chúng tôi.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("Đến hạn thanh toán",
-            "Hợp đồng {mahd} đến hạn thanh toán ngày {han}",
-            "Kính gửi Quý khách {hoten},\n\nHôm nay ({han}) là ngày đến hạn thanh toán của hợp đồng số {mahd}. Số tiền cần thanh toán: {sotien} đồng.\n\nKính đề nghị Quý khách hoàn tất thanh toán trong ngày. Trường hợp cần hỗ trợ, Quý khách vui lòng phản hồi email này để được hướng dẫn.\n\nNếu Quý khách đã thanh toán, xin vui lòng bỏ qua thông báo này.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("Quá hạn (lần 1)",
-            "Thông báo khoản thanh toán quá hạn - hợp đồng {mahd}",
-            "Kính gửi Quý khách {hoten},\n\nTheo ghi nhận của chúng tôi, hợp đồng số {mahd} đã quá hạn thanh toán từ ngày {han}, số tiền chưa thanh toán là {sotien} đồng.\n\nĐề nghị Quý khách thanh toán sớm để hạn chế phát sinh phí phạt và lãi chậm trả theo hợp đồng. Nếu gặp khó khăn tạm thời, Quý khách vui lòng liên hệ lại để được tư vấn phương án thanh toán phù hợp.\n\nNếu Quý khách đã thanh toán, xin vui lòng bỏ qua thông báo này.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("Quá hạn kéo dài",
-            "Đề nghị thanh toán khoản quá hạn - hợp đồng {mahd}",
-            "Kính gửi Quý khách {hoten},\n\nHợp đồng số {mahd} đến nay vẫn chưa được thanh toán dù đã quá hạn từ ngày {han}. Tổng số tiền cần thanh toán: {sotien} đồng.\n\nViệc chậm thanh toán kéo dài có thể ảnh hưởng tới lịch sử tín dụng của Quý khách. Kính đề nghị Quý khách thanh toán hoặc liên hệ với chúng tôi trong thời gian sớm nhất để thống nhất kế hoạch trả nợ.\n\nNếu Quý khách đã thanh toán, xin vui lòng bỏ qua thông báo này.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("Thông báo cuối",
-            "Thông báo lần cuối về nghĩa vụ thanh toán - hợp đồng {mahd}",
-            "Kính gửi Quý khách {hoten},\n\nChúng tôi đã nhiều lần thông báo về khoản thanh toán quá hạn của hợp đồng số {mahd} (hạn thanh toán {han}, số tiền {sotien} đồng) nhưng chưa nhận được phản hồi.\n\nKính đề nghị Quý khách liên hệ và thực hiện nghĩa vụ thanh toán theo hợp đồng. Trường hợp không nhận được phản hồi, chúng tôi buộc phải xử lý khoản nợ theo các điều khoản của hợp đồng đã ký và quy định của pháp luật.\n\nNếu Quý khách đã thanh toán, xin vui lòng bỏ qua thông báo này.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("Quá hạn 1-10 ngày",
-            "Nhắc thanh toán khoản quá hạn - hợp đồng {mahd}",
-            "Kính gửi Quý khách {hoten},\n\nHợp đồng số {mahd} của Quý khách hiện đã quá hạn thanh toán {songay} ngày, số tiền cần thanh toán là {sotien} đồng.\n\nQuý khách vui lòng thanh toán sớm để tránh phát sinh phí phạt và lãi chậm trả theo hợp đồng.\n\nNếu Quý khách đã thanh toán, xin vui lòng bỏ qua thông báo này.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("Quá hạn 11-20 ngày",
-            "Đề nghị thanh toán khoản quá hạn {songay} ngày - hợp đồng {mahd}",
-            "Kính gửi Quý khách {hoten},\n\nHợp đồng số {mahd} đã quá hạn thanh toán {songay} ngày với số tiền {sotien} đồng.\n\nKính đề nghị Quý khách hoàn tất thanh toán trong ngày để không ảnh hưởng đến lịch sử tín dụng. Nếu cần hỗ trợ, Quý khách vui lòng phản hồi email này.\n\nNếu Quý khách đã thanh toán, xin vui lòng bỏ qua thông báo này.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("Quá hạn 21-30 ngày",
-            "Khoản vay sắp chuyển nhóm nợ quá hạn trên 30 ngày - hợp đồng {mahd}",
-            "Kính gửi Quý khách {hoten},\n\nHợp đồng số {mahd} đã quá hạn {songay} ngày, số tiền chưa thanh toán là {sotien} đồng.\n\nKhi quá hạn trên 30 ngày, khoản vay sẽ bị chuyển sang nhóm nợ quá hạn và có thể ảnh hưởng đến khả năng vay vốn của Quý khách sau này. Kính đề nghị Quý khách thanh toán ngay để tránh trường hợp trên.\n\nNếu Quý khách đã thanh toán, xin vui lòng bỏ qua thông báo này.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("Quá hạn trên 30 ngày",
-            "Thông báo nợ quá hạn trên 30 ngày - hợp đồng {mahd}",
-            "Kính gửi Quý khách {hoten},\n\nHợp đồng số {mahd} đã quá hạn {songay} ngày, tổng số tiền quá hạn là {sotien} đồng.\n\nKhoản nợ quá hạn có thể ảnh hưởng đến lịch sử tín dụng (CIC) của Quý khách. Kính đề nghị Quý khách thanh toán ngay hoặc liên hệ với chúng tôi để thống nhất kế hoạch trả nợ.\n\nNếu Quý khách đã thanh toán, xin vui lòng bỏ qua thông báo này.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("Hẹn ngày thanh toán",
-            "Đề nghị xác nhận ngày thanh toán - hợp đồng {mahd}",
-            "Kính gửi Quý khách {hoten},\n\nHợp đồng số {mahd} hiện còn {sotien} đồng đã quá hạn {songay} ngày.\n\nQuý khách vui lòng phản hồi email này để xác nhận ngày thanh toán, chúng tôi sẽ ghi nhận và hỗ trợ Quý khách.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("Không liên lạc được",
-            "Chưa liên lạc được với Quý khách - hợp đồng {mahd}",
-            "Kính gửi Quý khách {hoten},\n\nChúng tôi đã nhiều lần gọi điện về khoản thanh toán quá hạn {sotien} đồng của hợp đồng số {mahd} nhưng chưa liên lạc được với Quý khách.\n\nQuý khách vui lòng gọi lại hoặc phản hồi email này trong thời gian sớm nhất.\n\nNếu Quý khách đã thanh toán, xin vui lòng bỏ qua thông báo này.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("Nhắc giữ cam kết",
-            "Nhắc lịch thanh toán đã cam kết - hợp đồng {mahd}",
-            "Kính gửi Quý khách {hoten},\n\nCảm ơn Quý khách đã cam kết thanh toán hợp đồng số {mahd}. Chúng tôi xin nhắc Quý khách thanh toán số tiền {sotien} đồng đúng hẹn để tránh phát sinh thêm phí.\n\nNếu Quý khách đã thanh toán, xin vui lòng bỏ qua thông báo này.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("Đã thanh toán một phần",
-            "Xác nhận thanh toán một phần - hợp đồng {mahd}",
-            "Kính gửi Quý khách {hoten},\n\nChúng tôi đã nhận được khoản thanh toán một phần cho hợp đồng số {mahd}. Số tiền quá hạn còn lại là {sotien} đồng.\n\nQuý khách vui lòng hoàn tất phần còn lại sớm để tránh phát sinh phí chậm trả. Xin cảm ơn Quý khách.\n\nTrân trọng,\nPHÒNG KẾ TOÁN"),
-        EmailTemplate("VPB - Thông báo đến hạn",
-            "Thông báo đến hạn thanh toán hợp đồng {mahd}",
-            "THÔNG BÁO: Ông/Bà {hoten}, hợp đồng {mahd} đã đến hạn thanh toán ngày {han}. Số tiền cần thanh toán: {sotien} VNĐ. Đề nghị nghiêm túc thực hiện nghĩa vụ thanh toán đúng hạn, tránh phát sinh tình trạng quá hạn."),
-        EmailTemplate("VPB - Cảnh báo quá hạn",
-            "Cảnh báo quá hạn {songay} ngày - hợp đồng {mahd}",
-            "CẢNH BÁO: Ông/Bà {hoten}, hợp đồng {mahd} đã quá hạn {songay} ngày. Số tiền chưa thanh toán: {sotien} VNĐ. Yêu cầu khẩn trương xử lý khoản quá hạn và phản hồi kế hoạch thanh toán ngay trong hôm nay."),
-        EmailTemplate("VPB - Quá hạn ảnh hưởng tín dụng",
-            "Khoản quá hạn ảnh hưởng lịch sử tín dụng - hợp đồng {mahd}",
-            "Ông/Bà {hoten}, tình trạng quá hạn {songay} ngày của hợp đồng {mahd} vẫn chưa được xử lý. Việc tiếp tục chậm thanh toán có thể ảnh hưởng đến lịch sử tín dụng. Đề nghị thanh toán {sotien} VNĐ ngay và chủ động liên hệ bộ phận quản lý khoản vay."),
-        EmailTemplate("VPB - Chưa ghi nhận thanh toán",
-            "Chưa ghi nhận thanh toán - hợp đồng {mahd}",
-            "Ông/Bà {hoten}, bộ phận quản lý khoản vay chưa ghi nhận thanh toán hợp đồng {mahd}. Đề nghị Quý khách không tiếp tục trì hoãn, chủ động phản hồi tình trạng thanh toán và phương án xử lý khoản tiền {sotien} VNĐ. Hotline: 0964.599.199."),
-        EmailTemplate("VPB - Thông báo cuối",
-            "THÔNG BÁO CUỐI - hợp đồng {mahd} quá hạn {songay} ngày",
-            "THÔNG BÁO CUỐI: Ông/Bà {hoten}, hợp đồng {mahd} đang quá hạn {songay} ngày, số tiền cần thanh toán {sotien} VNĐ. Đề nghị khẩn trương hoàn thành nghĩa vụ thanh toán hoặc liên hệ để được hướng dẫn. Trường hợp tiếp tục không thực hiện, khoản vay sẽ được xem xét xử lý theo hợp đồng và quy định hiện hành."),
-        EmailTemplate("VPB - Nhắc trước hạn",
-            "Nhắc lịch thanh toán ngày {han} - hợp đồng {mahd}",
-            "NHẮC HẠN: Ông/Bà {hoten}, hợp đồng {mahd} sẽ đến hạn thanh toán ngày {han}, số tiền {sotien} VNĐ. Đề nghị chuẩn bị và thanh toán đúng hạn để tránh phát sinh phí phạt chậm trả."),
-        EmailTemplate("VPB - Quá hạn 1-10 ngày",
-            "Hợp đồng {mahd} đã quá hạn {songay} ngày",
-            "Ông/Bà {hoten}, hợp đồng {mahd} đã quá hạn {songay} ngày, số tiền chưa thanh toán {sotien} VNĐ. Đề nghị thanh toán ngay để tránh phát sinh phí phạt và lãi chậm trả."),
-        EmailTemplate("VPB - Vi phạm cam kết",
-            "Chưa thực hiện cam kết thanh toán - hợp đồng {mahd}",
-            "Ông/Bà {hoten}, đến nay chưa ghi nhận khoản thanh toán {sotien} VNĐ của hợp đồng {mahd} theo cam kết. Đề nghị thực hiện ngay trong hôm nay và phản hồi kết quả thanh toán."),
-        EmailTemplate("VPB - Không liên lạc được",
-            "Đề nghị liên hệ lại về hợp đồng {mahd}",
-            "Ông/Bà {hoten}, bộ phận quản lý khoản vay đã nhiều lần liên hệ về hợp đồng {mahd} (quá hạn {songay} ngày, {sotien} VNĐ) nhưng chưa liên lạc được. Đề nghị Quý khách chủ động liên hệ lại ngay."),
-        EmailTemplate("VPB - Thanh toán một phần",
-            "Ghi nhận thanh toán một phần - hợp đồng {mahd}",
-            "Ông/Bà {hoten}, đã ghi nhận một phần thanh toán hợp đồng {mahd}. Số tiền còn lại {sotien} VNĐ cần được thanh toán sớm để chấm dứt tình trạng quá hạn."),
-    )
-
-    /** Mẫu cảm ơn đã thanh toán đã bỏ: xóa luôn khỏi file mẫu đã lưu khi đọc. */
-    val REMOVED_TEMPLATES = setOf("Cảm ơn đã thanh toán", "VPB - Xác nhận đã thanh toán") + LEGACY_TEMPLATES.map { it.name }
-
     val GROUPS: Map<String, String> = linkedMapOf("notice" to "Thông báo", "request" to "Đề nghị thanh toán", "warning" to "Cảnh báo thanh toán")
     const val DEFAULT_GROUP = "notice"
     fun groupOf(g: String?): String = if (g != null && g in GROUPS) g else DEFAULT_GROUP
 
-    private fun t(group: String, name: String, subject: String, text: String) =
-        EmailTemplate(name, subject, text.replace(Regex(" {2,}"), " "), group = group, builtin = true)
+    /** Không có mẫu có sẵn: app bắt đầu trống, người dùng tự thêm mẫu của mình. */
+    val DEFAULT_TEMPLATES: List<EmailTemplate> = emptyList()
 
-    private const val SIGN = "Tran trong,\nVPBank"
-    private const val HEAD = "Kinh gui Quy khach {ten},\n\n"
+    /**
+     * Tên các mẫu có sẵn của các bản trước (đã bỏ). Chỉ dùng để nhận ra và xóa chúng (kể cả bản đã sửa nội dung)
+     * khỏi file mẫu đã lưu; mẫu người dùng tự tạo với tên khác được giữ nguyên.
+     */
+    val RETIRED_BUILTIN_NAMES: Set<String> by lazy { setOf(
+        "Thông báo khoản vay", "Cập nhật hợp đồng", "Thông tin quá hạn", "Chi tiết khoản vay", "Kiểm tra thanh toán",
+        "Đề nghị thanh toán", "Khắc phục quá hạn", "Nhắc nghĩa vụ thanh toán", "Phản hồi kế hoạch thanh toán", "Ưu tiên xử lý nghĩa vụ",
+        "Cảnh báo khoản vay", "Lưu ý tình trạng quá hạn", "Khẩn trương khắc phục", "Phản hồi tình trạng thanh toán", "Thông báo nghĩa vụ thanh toán",
+        "Cảm ơn đã thanh toán", "VPB - Xác nhận đã thanh toán",
+        "Nhắc trước hạn", "Đến hạn thanh toán", "Quá hạn (lần 1)", "Quá hạn kéo dài", "Thông báo cuối",
+        "Quá hạn 1-10 ngày", "Quá hạn 11-20 ngày", "Quá hạn 21-30 ngày", "Quá hạn trên 30 ngày",
+        "Hẹn ngày thanh toán", "Không liên lạc được", "Nhắc giữ cam kết", "Đã thanh toán một phần",
+        "VPB - Thông báo đến hạn", "VPB - Cảnh báo quá hạn", "VPB - Quá hạn ảnh hưởng tín dụng", "VPB - Chưa ghi nhận thanh toán",
+        "VPB - Thông báo cuối", "VPB - Nhắc trước hạn", "VPB - Quá hạn 1-10 ngày", "VPB - Vi phạm cam kết",
+        "VPB - Không liên lạc được", "VPB - Thanh toán một phần",
+    ).map { norm(it) }.toSet() }
 
-    // Giữ giống hệt email_notice_templates.py (tool Email máy tính).
-    val DEFAULT_TEMPLATES = listOf(
-        t("notice", "Thông báo khoản vay", "Thong bao thanh toan hop dong {hd}",
-            HEAD + "VPBank thong bao thong tin khoan vay cua Quy khach:\n- Ho ten: {ten}\n- Ma hop dong: {hd}\n- So ngay qua han: {dpd} ngay\n" +
-                "- Han thanh toan: {han}\n- So tien thanh toan toi thieu: {min}\n- Tong du no: {dn}\n" +
-                "De nghi Quy khach kiem tra thong tin va chu dong thuc hien nghia vu thanh toan theo hop dong.\n\n" +
-                "Moi thong tin can ho tro, Quy khach vui long lien he: {lh}.\n\n$SIGN"),
-        t("notice", "Cập nhật hợp đồng", "Cap nhat hop dong vay {hd}",
-            HEAD + "VPBank gui den Quy khach thong tin cap nhat ve hop dong vay {hd}.\n\n" +
-                "Tinh trang hien tai: Qua han {dpd} ngay.\nHan thanh toan: {han}.\nSo tien thanh toan toi thieu: {min}.\nTong du no: {dn}.\n\n" +
-                "Quy khach vui long chu dong kiem tra va sap xep thanh toan.\n\nLien he ho tro: {lh}.\n\n$SIGN"),
-        t("notice", "Thông tin quá hạn", "Thong tin qua han hop dong {hd}",
-            HEAD + "VPBank thong tin khoan vay theo hop dong {hd} hien dang ghi nhan {dpd} ngay qua han.\n\n" +
-                "Thong tin thanh toan:\n- Han thanh toan: {han}\n- So tien toi thieu: {min}\n- Tong du no: {dn}\n" +
-                "De nghi Quy khach chu dong theo doi nghia vu thanh toan va lien he {lh} neu can ho tro.\n\n$SIGN"),
-        t("notice", "Chi tiết khoản vay", "Chi tiet khoan vay hop dong {hd}",
-            HEAD + "VPBank gui thong tin chi tiet hop dong vay:\n\n" +
-                "Ma hop dong: {hd}\nSo ngay qua han: {dpd}\nHan thanh toan: {han}\nSo tien toi thieu can thanh toan: {min}\nTong du no: {dn}\n\n" +
-                "Quy khach vui long kiem tra thong tin va thuc hien thanh toan theo nghia vu hop dong.\n\nHotline ho tro: {lh}.\n\n$SIGN"),
-        t("notice", "Kiểm tra thanh toán", "Kiem tra thanh toan hop dong {hd}",
-            HEAD + "VPBank de nghi Quy khach kiem tra tinh trang thanh toan cua hop dong {hd}.\n\n" +
-                "Khoan vay hien qua han {dpd} ngay.\nHan thanh toan: {han}.\nThanh toan toi thieu: {min}.\nTong du no: {dn}.\n\n" +
-                "Neu da thanh toan, Quy khach vui long doi soat giao dich. Neu can ho tro, vui long lien he {lh}.\n\n$SIGN"),
-        t("request", "Đề nghị thanh toán", "De nghi thanh toan hop dong {hd}",
-            HEAD + "VPBank de nghi Quy khach chu dong thuc hien nghia vu thanh toan doi voi hop dong {hd}.\n\n" +
-                "Tinh trang qua han: {dpd} ngay.\nHan thanh toan: {han}.\nSo tien toi thieu: {min}.\nTong du no: {dn}.\n\n" +
-                "Quy khach vui long uu tien sap xep thanh toan trong thoi gian som nhat.\n\nLien he ho tro: {lh}.\n\n$SIGN"),
-        t("request", "Khắc phục quá hạn", "Khac phuc qua han hop dong {hd}",
-            HEAD + "VPBank ghi nhan hop dong {hd} dang qua han {dpd} ngay.\n\nDe nghi Quy khach kiem tra va khac phuc tinh trang qua han.\n\n" +
-                "So tien thanh toan toi thieu: {min}.\nTong du no: {dn}.\nHan thanh toan: {han}.\n\n" +
-                "Neu gap kho khan trong qua trinh thanh toan, Quy khach vui long lien he {lh} de duoc huong dan.\n\n$SIGN"),
-        t("request", "Nhắc nghĩa vụ thanh toán", "Nhac nghia vu thanh toan hop dong {hd}",
-            HEAD + "VPBank gui email nhac lai nghia vu thanh toan theo hop dong {hd}.\n\n" +
-                "So ngay qua han: {dpd}.\nHan thanh toan: {han}.\nSo tien toi thieu can thanh toan: {min}.\nTong du no: {dn}.\n\n" +
-                "De nghi Quy khach chu dong kiem tra va hoan thanh nghia vu thanh toan.\n\nThong tin ho tro: {lh}.\n\n$SIGN"),
-        t("request", "Phản hồi kế hoạch thanh toán", "Phan hoi ke hoach thanh toan hop dong {hd}",
-            HEAD + "VPBank de nghi Quy khach phan hoi ve ke hoach thanh toan doi voi hop dong {hd} dang qua han {dpd} ngay.\n\n" +
-                "Han thanh toan: {han}.\nSo tien toi thieu: {min}.\nTong du no: {dn}.\n\n" +
-                "Truong hop chua the thanh toan, Quy khach vui long lien he {lh} de trao doi va tim hieu phuong an ho tro phu hop.\n\n$SIGN"),
-        t("request", "Ưu tiên xử lý nghĩa vụ", "Uu tien xu ly nghia vu hop dong {hd}",
-            HEAD + "VPBank de nghi Quy khach uu tien xu ly nghia vu thanh toan cua hop dong {hd}.\n\n" +
-                "Khoan vay da qua han {dpd} ngay.\nHan thanh toan: {han}.\nThanh toan toi thieu: {min}.\nTong du no: {dn}.\n\n" +
-                "Quy khach vui long chu dong thanh toan va lien he {lh} neu can ho tro.\n\n$SIGN"),
-        t("warning", "Cảnh báo khoản vay", "Canh bao qua han hop dong {hd}",
-            HEAD + "VPBank thong bao hop dong {hd} hien dang qua han {dpd} ngay.\n\n" +
-                "Thong tin cong no:\n- Han thanh toan: {han}\n- So tien toi thieu: {min}\n- Tong du no: {dn}\n" +
-                "Viec cham thanh toan co the lam phat sinh lai, phi theo hop dong va anh huong den lich su tin dung theo quy dinh.\n\n" +
-                "De nghi Quy khach chu dong xu ly.\n\nLien he: {lh}.\n\n$SIGN"),
-        t("warning", "Lưu ý tình trạng quá hạn", "Luu y qua han hop dong {hd}",
-            HEAD + "VPBank luu y Quy khach ve tinh trang qua han cua hop dong {hd}.\n\n" +
-                "So ngay qua han: {dpd}.\nHan thanh toan: {han}.\nSo tien toi thieu: {min}.\nTong du no: {dn}.\n\n" +
-                "Tinh trang cham tra co the anh huong den lich su tin dung theo quy dinh hien hanh.\n\n" +
-                "De nghi Quy khach kiem tra va chu dong thanh toan.\n\nHo tro: {lh}.\n\n$SIGN"),
-        t("warning", "Khẩn trương khắc phục", "Khan truong khac phuc qua han hop dong {hd}",
-            HEAD + "VPBank de nghi Quy khach khan truong khac phuc tinh trang qua han cua hop dong {hd}.\n\n" +
-                "Tinh trang qua han: {dpd} ngay.\nHan thanh toan: {han}.\nThanh toan toi thieu: {min}.\nTong du no: {dn}.\n\n" +
-                "Vui long chu dong thuc hien nghia vu thanh toan hoac lien he {lh} de duoc huong dan.\n\n$SIGN"),
-        t("warning", "Phản hồi tình trạng thanh toán", "Phan hoi tinh trang thanh toan hop dong {hd}",
-            HEAD + "VPBank ghi nhan hop dong {hd} chua duoc khac phuc tinh trang qua han {dpd} ngay.\n\n" +
-                "Thong tin thanh toan:\n- Han thanh toan: {han}\n- So tien toi thieu: {min}\n- Tong du no: {dn}\n" +
-                "De nghi Quy khach chu dong kiem tra va phan hoi tinh trang thanh toan.\n\nLien he: {lh}.\n\n$SIGN"),
-        t("warning", "Thông báo nghĩa vụ thanh toán", "Thong bao nghia vu thanh toan hop dong {hd}",
-            HEAD + "VPBank de nghi Quy khach nghiem tuc thuc hien nghia vu thanh toan theo hop dong {hd}.\n\n" +
-                "Khoan vay dang qua han {dpd} ngay.\nHan thanh toan: {han}.\nSo tien toi thieu: {min}.\nTong du no: {dn}.\n\n" +
-                "Truong hop khong khac phuc, ngan hang co the xem xet cac bien phap xu ly theo hop dong va quy dinh phap luat.\n\n" +
-                "Lien he ho tro: {lh}.\n\n$SIGN"),
-    )
+    fun isRetiredBuiltin(name: String): Boolean = norm(name) in RETIRED_BUILTIN_NAMES
+
+    /** Mẫu đọc từ file đã lưu: chỉ giữ mẫu người dùng tự tạo, bỏ mẫu có sẵn của bản cũ (kể cả bản đã sửa) và tên trùng. */
+    fun userTemplates(items: List<EmailTemplate>): List<EmailTemplate> {
+        val seen = HashSet<String>()
+        return items.filter { !it.builtin && !isRetiredBuiltin(it.name) && norm(it.name).isNotEmpty() && seen.add(norm(it.name)) }
+            .map { it.copy(builtin = false) }
+    }
 
     private val SPACES = Regex("\\s+")
     fun norm(value: String?): String = (value ?: "").lowercase().trim().split(SPACES).filter { it.isNotEmpty() }.joinToString(" ")
@@ -317,20 +196,18 @@ object Tpl {
         return due?.let { java.time.temporal.ChronoUnit.DAYS.between(it, today).toInt() }
     }
 
-    /** Tên mẫu tự gán theo số ngày quá hạn (ô Nội dung trống): ≤10 ngày Thông báo, ≤30 Đề nghị, còn lại Cảnh báo. */
-    fun autoTemplateNames(days: Int?): List<String> = when {
-        days == null -> emptyList()
-        days <= 10 -> listOf("Thông báo khoản vay")
-        days <= 30 -> listOf("Đề nghị thanh toán")
-        else -> listOf("Cảnh báo khoản vay")
+    /** Nhóm mẫu theo tuổi nợ: ≤10 ngày Thông báo, ≤30 Đề nghị, còn lại Cảnh báo. null nếu không biết số ngày. */
+    fun groupForDays(days: Int?): String? = when {
+        days == null -> null
+        days <= 10 -> "notice"
+        days <= 30 -> "request"
+        else -> "warning"
     }
 
-    /** Mẫu tự gán theo số ngày quá hạn; mẫu mặc định đã bị sửa tên / xóa thì lấy mẫu đầu tiên cùng nhóm. */
+    /** Mẫu tự gán theo số ngày quá hạn (ô Nội dung trống): mẫu đầu tiên (người dùng tạo) thuộc nhóm tương ứng; nhóm chưa có mẫu -> null. */
     fun autoTemplate(templates: List<EmailTemplate>, days: Int?): EmailTemplate? {
-        if (days == null) return null
-        val group = if (days <= 10) "notice" else if (days <= 30) "request" else "warning"
-        return autoTemplateNames(days).firstNotNullOfOrNull { findTemplate(templates, it) }
-            ?: templates.firstOrNull { it.group == group }
+        val group = groupForDays(days) ?: return null
+        return templates.firstOrNull { it.group == group }
     }
 
     fun findTemplate(templates: List<EmailTemplate>, name: String?): EmailTemplate? {

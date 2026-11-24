@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -162,7 +163,8 @@ fun MainScreen(
                 Popup("Đã import", buildString {
                     append("Đọc được ${r.count} dòng.\n")
                     append("${r.auto} dòng tự gán mẫu theo số ngày quá hạn.\n")
-                    if (r.empty > 0) append("${r.empty} dòng chưa có mẫu (thiếu số ngày quá hạn / hạn thanh toán).\n")
+                    if (r.empty > 0) append("${r.empty} dòng chưa có mẫu (thiếu số ngày quá hạn / hạn thanh toán, hoặc nhóm tương ứng chưa có mẫu).\n")
+                    if (AppState.templates.value.isEmpty()) append("Chưa có mẫu email nào: vào menu > Mẫu email để thêm.\n")
                     append("${r.invalid} dòng lỗi.")
                 })
             } catch (e: Exception) {
@@ -472,7 +474,7 @@ private fun CustomerCard(c: Customer, enabled: Boolean, onToggle: (Boolean) -> U
  * Popup soạn email: sửa mẫu (initialName != null -> có ô tên) hoặc sửa email riêng 1 khách (có ô "Dùng mẫu").
  * onSave(tên, mẫu mới, tên mẫu đã chọn) trả false để giữ popup mở.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun EmailDialog(
     title: String,
@@ -487,6 +489,7 @@ fun EmailDialog(
     var subject by remember { mutableStateOf(TextFieldValue(initial.subject)) }
     var body by remember { mutableStateOf(TextFieldValue(initial.text)) }
     var html by remember { mutableStateOf(initial.html) }
+    var group by remember { mutableStateOf(Tpl.groupOf(initial.group)) }
     var focusSubject by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<String?>(null) }
     var pickMenu by remember { mutableStateOf(false) }
@@ -495,7 +498,7 @@ fun EmailDialog(
     val templates by AppState.templates.collectAsState()
 
     val resolve: (String) -> String? = { n -> customer?.value(n) ?: if (customer == null) Tpl.sampleValue(n) else null }
-    val draft = EmailTemplate(name, subject.text.trim(), body.text.trim(), html, initial.group)
+    val draft = EmailTemplate(name, subject.text.trim(), body.text.trim(), html, group)
     val previewSubject = Tpl.renderSubject(draft, resolve)
     val previewBody = Tpl.renderPlain(draft, resolve)
 
@@ -515,10 +518,17 @@ fun EmailDialog(
                 if (initialName != null) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Tên mẫu") }, singleLine = true,
                         modifier = Modifier.fillMaxWidth())
+                    // Nhóm quyết định mẫu tự gán khi import: ≤10 ngày Thông báo, ≤30 Đề nghị, >30 Cảnh báo
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Tpl.GROUPS.forEach { (k, label) ->
+                            FilterChip(selected = group == k, onClick = { group = k }, label = { Text(label, fontSize = 12.sp) })
+                        }
+                    }
                 } else if (!readOnly) {
                     Box {
                         OutlinedButton(onClick = { pickMenu = true }, modifier = Modifier.fillMaxWidth()) { Text(picked ?: "Dùng mẫu…") }
                         DropdownMenu(expanded = pickMenu, onDismissRequest = { pickMenu = false }) {
+                            if (templates.isEmpty()) DropdownMenuItem(text = { Text("Chưa có mẫu nào") }, enabled = false, onClick = {})
                             templates.forEach { t ->
                                 DropdownMenuItem(text = { Text(t.name) }, onClick = {
                                     subject = TextFieldValue(t.subject); body = TextFieldValue(t.text); html = t.html
@@ -556,7 +566,7 @@ fun EmailDialog(
                 if (subject.text.isBlank() || body.text.isBlank() || (initialName != null && name.isBlank())) {
                     warn = "Chưa nhập đủ tên mẫu / tiêu đề / nội dung"; return@TextButton
                 }
-                if (!onSave(name.trim(), draft.copy(name = name.trim()), picked)) warn = "Tên mẫu đã tồn tại"
+                if (!onSave(name.trim(), draft.copy(name = name.trim()), picked)) warn = "Tên mẫu đã tồn tại hoặc trùng tên mẫu cũ đã bỏ, hãy đặt tên khác"
             }) { Text("Lưu") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(if (readOnly) "Đóng" else "Hủy") } },
@@ -573,7 +583,8 @@ private fun TemplatePickDialog(title: String, onDismiss: () -> Unit, onPick: (Em
         onDismissRequest = onDismiss,
         title = { Text(title, fontSize = 18.sp) },
         text = {
-            LazyColumn {
+            if (templates.isEmpty()) Text("Chưa có mẫu nào. Bấm “+ Thêm mới” để tạo mẫu.", fontSize = 13.sp, color = Color.Gray)
+            else LazyColumn {
                 items(templates.size) { i ->
                     val t = templates[i]
                     Row(Modifier.fillMaxWidth().clickable { onPick(t) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -642,6 +653,8 @@ private fun RandomDialog(count: Int, onDismiss: () -> Unit, onApply: (List<Email
         text = {
             Column {
                 Text("Mỗi người nhận được 1 mẫu ngẫu nhiên trong các mẫu đã chọn. Mẫu hiện tại sẽ bị thay.", fontSize = 12.sp, color = Color.Gray)
+                if (templates.isEmpty()) Text("Chưa có mẫu nào. Vào menu > Mẫu email để thêm.", fontSize = 13.sp, color = Color.Gray,
+                    modifier = Modifier.padding(vertical = 12.dp))
                 LazyColumn {
                     items(templates) { t ->
                         Row(Modifier.fillMaxWidth().clickable { if (t.name in chosen) chosen.remove(t.name) else chosen.add(t.name) },
@@ -683,9 +696,11 @@ private fun TemplatesScreen(onBack: () -> Unit) {
         LazyColumn(Modifier.padding(pad), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Text("Khi import, ô Nội dung trống sẽ tự gán mẫu theo số ngày quá hạn:\n" +
-                    "≤ 10 ngày: mẫu Thông báo khoản vay · 11–30: Đề nghị thanh toán · > 30: Cảnh báo khoản vay\n" +
-                    "(đổi tên / xóa 3 mẫu này thì tự lấy mẫu đầu tiên cùng nhóm)\n" +
+                    "≤ 10 ngày: nhóm Thông báo · 11–30: nhóm Đề nghị thanh toán · > 30: nhóm Cảnh báo thanh toán\n" +
+                    "(lấy mẫu đầu tiên của nhóm; nhóm chưa có mẫu thì dòng để trống, gán mẫu sau)\n" +
                     "Email gửi đi dạng HTML chữ Times New Roman 12, dòng trống = sang đoạn mới.", fontSize = 12.sp, color = Color.Gray)
+                if (templates.isEmpty()) Text("Chưa có mẫu nào. Bấm “Thêm mới” để tạo mẫu.", fontSize = 13.sp, color = Color.Gray,
+                    modifier = Modifier.padding(vertical = 12.dp))
             }
             items(templates.size) { i ->
                 val t = templates[i]
@@ -693,6 +708,7 @@ private fun TemplatesScreen(onBack: () -> Unit) {
                 Card(Modifier.fillMaxWidth().clickable { editIndex = i }) {
                     Column(Modifier.padding(12.dp)) {
                         Text(t.name, fontWeight = FontWeight.SemiBold)
+                        Text("Nhóm: ${Tpl.GROUPS[t.group] ?: t.group}", fontSize = 11.sp, color = BLUE)
                         Text(Tpl.renderSubject(t, resolve), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(Tpl.renderPlain(t, resolve), fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, color = Color.DarkGray)
                         Row {

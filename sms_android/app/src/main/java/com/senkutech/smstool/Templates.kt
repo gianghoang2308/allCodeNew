@@ -50,34 +50,25 @@ object Tpl {
     const val DEFAULT_GROUP = "notice"
     fun groupOf(g: String?): String = if (g != null && g in GROUPS) g else DEFAULT_GROUP
 
-    /** Mẫu GSM-7 gọn: đủ dữ liệu nhưng nằm trong một SMS với dữ liệu dài thông thường. */
-    private fun t(group: String, name: String, kind: String) =
-        Template(name, "VPBank $kind: {ten}, HD {hd} QH {dpd}ng. Han {han}; min {min}; du no {dn}. LH {lh}.", group, builtin = true)
+    /** Không có mẫu có sẵn: app bắt đầu trống, người dùng tự thêm mẫu của mình. */
+    val DEFAULT_TEMPLATES: List<Template> = emptyList()
 
-    val DEFAULT_TEMPLATES = listOf(
-        t("notice", "Thông báo khoản vay", "thong bao"),
-        t("notice", "Cập nhật hợp đồng", "cap nhat"),
-        t("notice", "Thông tin quá hạn", "thong tin"),
-        t("notice", "Chi tiết khoản vay", "chi tiet"),
-        t("notice", "Kiểm tra thanh toán", "kiem tra"),
-        t("request", "Đề nghị thanh toán", "de nghi"),
-        t("request", "Khắc phục quá hạn", "yeu cau"),
-        t("request", "Nhắc nghĩa vụ thanh toán", "nhac nho"),
-        t("request", "Phản hồi kế hoạch thanh toán", "phan hoi"),
-        t("request", "Ưu tiên xử lý nghĩa vụ", "uu tien"),
-        t("warning", "Cảnh báo khoản vay", "canh bao"),
-        t("warning", "Lưu ý tình trạng quá hạn", "luu y"),
-        t("warning", "Khẩn trương khắc phục", "khan truong"),
-        t("warning", "Phản hồi tình trạng thanh toán", "canh bao"),
-        t("warning", "Thông báo nghĩa vụ thanh toán", "nhac no"),
-    )
-    val LEGACY_DEFAULT_NAMES = setOf(
+    /**
+     * Tên các mẫu có sẵn của các bản trước (đã bỏ). Chỉ dùng để nhận ra và xóa chúng (kể cả bản đã sửa nội dung)
+     * khỏi file mẫu đã lưu; mẫu người dùng tự tạo với tên khác được giữ nguyên.
+     */
+    val RETIRED_BUILTIN_NAMES: Set<String> by lazy { setOf(
+        "Thông báo khoản vay", "Cập nhật hợp đồng", "Thông tin quá hạn", "Chi tiết khoản vay", "Kiểm tra thanh toán",
+        "Đề nghị thanh toán", "Khắc phục quá hạn", "Nhắc nghĩa vụ thanh toán", "Phản hồi kế hoạch thanh toán", "Ưu tiên xử lý nghĩa vụ",
+        "Cảnh báo khoản vay", "Lưu ý tình trạng quá hạn", "Khẩn trương khắc phục", "Phản hồi tình trạng thanh toán", "Thông báo nghĩa vụ thanh toán",
         "Thông báo ngắn", "Nhắc trước hạn", "Đến hạn hôm nay", "Quá hạn nhẹ nhàng", "Hỗ trợ khách khó khăn",
         "Yêu cầu thanh toán", "Cảnh báo phí phạt", "Cảnh báo nợ xấu CIC", "Vi phạm cam kết", "Thông báo cuối",
         "VPB TB", "VPB nhac", "VPB bao", "VPB cap nhat", "VPB luu y", "VPB de nghi", "VPB yeu cau",
         "VPB de nghi TT", "VPB de nghi xu ly", "VPB de nghi hoan tat", "VPB canh bao", "VPB canh bao QH",
         "VPB yeu cau xu ly", "VPB canh bao nghia vu", "VPB canh bao khoan vay",
-    )
+    ).map { norm(it) }.toSet() }
+
+    fun isRetiredBuiltin(name: String): Boolean = norm(name) in RETIRED_BUILTIN_NAMES
 
     /** Giá trị dài nhất thường gặp, dùng để kiểm tra mẫu có luôn vừa 1 tin không. */
     val WORST_VALUES = mapOf("hoten" to "X".repeat(30), "mahd" to "X".repeat(15), "sotien" to "1.999.999.999", "songay" to "999",
@@ -145,11 +136,12 @@ object Tpl {
         return java.time.temporal.ChronoUnit.DAYS.between(due, java.time.LocalDate.now()).toInt()
     }
 
-    /** Tên mẫu tự gán theo nhóm tuổi nợ: ≤10 ngày Thông báo, ≤30 Đề nghị, còn lại Cảnh báo. */
-    fun autoTemplateNames(days: Int?): List<String> {
-        if (days == null) return emptyList()
-        val group = if (days <= 10) "notice" else if (days <= 30) "request" else "warning"
-        return DEFAULT_TEMPLATES.filter { it.group == group }.map { it.name }
+    /** Nhóm mẫu theo tuổi nợ: ≤10 ngày Thông báo, ≤30 Đề nghị, còn lại Cảnh báo. null nếu không biết số ngày. */
+    fun groupForDays(days: Int?): String? = when {
+        days == null -> null
+        days <= 10 -> "notice"
+        days <= 30 -> "request"
+        else -> "warning"
     }
 
     /** File không có cột hạn thanh toán: suy ra từ số ngày quá hạn (hôm nay - số ngày), dd/MM/yyyy. */
@@ -158,12 +150,10 @@ object Tpl {
         return java.time.LocalDate.now().minusDays(d.toLong()).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
     }
 
-    /** Mẫu tự gán theo số ngày quá hạn; mẫu mặc định đã bị sửa tên / xóa thì lấy mẫu đầu tiên cùng nhóm. */
+    /** Mẫu tự gán theo số ngày quá hạn: mẫu đầu tiên (người dùng tạo) thuộc nhóm tương ứng; nhóm chưa có mẫu -> null. */
     fun autoTemplate(templates: List<Template>, days: Int?): Template? {
-        if (days == null) return null
-        val group = if (days <= 10) "notice" else if (days <= 30) "request" else "warning"
-        return autoTemplateNames(days).firstNotNullOfOrNull { findTemplate(templates, it) }
-            ?: templates.firstOrNull { it.group == group }
+        val group = groupForDays(days) ?: return null
+        return templates.firstOrNull { it.group == group }
     }
 
     fun findTemplate(templates: List<Template>, name: String?): Template? {
@@ -185,14 +175,12 @@ object Tpl {
 
     fun overOneSms(text: String) = smsInfo(text).let { it.length > smsLimit(it) }
 
-    /**
-     * Danh sách mẫu đọc từ file. File bản cũ (chưa có "group" ở mẫu nào): thêm 1 lần các mẫu 1 tin mới còn thiếu;
-     * lần lưu sau đã có "group" nên không thêm lại.
-     */
-    /** Mẫu mặc định (cố định) + mẫu tự tạo đọc từ file; mẫu cũ của bản trước bị bỏ. */
-    @Suppress("UNUSED_PARAMETER")
-    fun mergeLoaded(items: List<Template>, anyGroup: Boolean): List<Template> =
-        DEFAULT_TEMPLATES + items.filter { it.name !in LEGACY_DEFAULT_NAMES && findTemplate(DEFAULT_TEMPLATES, it.name) == null }
+    /** Mẫu đọc từ file đã lưu: chỉ giữ mẫu người dùng tự tạo, bỏ mẫu có sẵn của bản cũ (kể cả bản đã sửa) và tên trùng. */
+    fun userTemplates(items: List<Template>): List<Template> {
+        val seen = HashSet<String>()
+        return items.filter { !it.builtin && !isRetiredBuiltin(it.name) && norm(it.name).isNotEmpty() && seen.add(norm(it.name)) }
+            .map { it.copy(builtin = false) }
+    }
 
     /** (số ký tự, số tin) của mẫu khi điền giá trị dài nhất. */
     fun worstCaseInfo(text: String, noAccent: Boolean = true): Pair<Int, Int> {

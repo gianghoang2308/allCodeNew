@@ -56,7 +56,8 @@ def make_tab(app, name, zalo_name=None, running=False, logging_in=False):
     if zalo_name:
         acc["zalo_name"] = zalo_name
     tab = SimpleNamespace(app=app, account=acc, name=name, is_running=running, logging_in=logging_in,
-                          sender=None, statuses=[], _login_cancel=threading.Event())
+                          sender=None, statuses=[], _login_cancel=threading.Event(), offers=[])
+    tab._offer_save = lambda summary: tab.offers.append(summary)
     tab.over_limit = lambda: app.accounts.index(acc) >= app.max_accounts
     tab._status = lambda text, color="gray": tab.statuses.append(text)
 
@@ -335,3 +336,125 @@ def test_send_cancelled_while_waiting_qr_not_reported_as_done(no_threads_no_popu
     assert a.statuses[-1] == "Đã dừng (chưa gửi tin nào)"
     assert not any(s.startswith("Hoàn thành") for s in a.statuses)
     no_threads_no_popups.showerror.assert_not_called()
+    assert a.offers == []   # chưa gửi tin nào -> không hỏi lưu
+
+
+# ---------------- Gửi xong: KHÔNG tự ghi Excel, hiện popup hỏi có lưu không ----------------
+def test_send_done_offers_save_after_running_off(no_threads_no_popups):
+    app = FakeApp()
+    a = make_tab(app, "A")
+    a.sender = SimpleNamespace(run=MagicMock(return_value=(3, 1)))
+    gui.AccountTab._worker(a, [0], 5)
+    flush(a)
+    assert a.offers == ["Hoàn thành: 3 thành công, 1 thất bại"] and not a.is_running
+
+
+def test_send_error_still_offers_save(no_threads_no_popups):
+    app = FakeApp()
+    a = make_tab(app, "A")
+    a.sender = SimpleNamespace(run=MagicMock(side_effect=RuntimeError("x")))
+    gui.AccountTab._worker(a, [0], 5)
+    flush(a)
+    assert a.offers == ["Gửi bị dừng do lỗi"]
+
+
+def _save_tab(tmp_path, unsaved=True):
+    store = SimpleNamespace(loaded=True, unsaved=unsaved, path=tmp_path / "ds.xlsx", saved=[])
+    store.save = lambda p=None: store.saved.append(p) or True
+    tab = SimpleNamespace(store=store, unsaved=unsaved, statuses=[])
+    tab._status = lambda text, color="gray": tab.statuses.append(text)
+    tab._save_as = lambda: gui.AccountTab._save_as(tab)
+    return tab
+
+
+def test_offer_save_yes_saves_to_chosen_file(monkeypatch, tmp_path, no_threads_no_popups):
+    tab = _save_tab(tmp_path)
+    no_threads_no_popups.askyesno.return_value = True
+    asked = {}
+    monkeypatch.setattr(gui.filedialog, "asksaveasfilename",
+                        lambda **kw: asked.update(kw) or str(tmp_path / "ds.xlsx"))
+    gui.AccountTab._offer_save(tab, "Hoàn thành: 1 thành công, 0 thất bại")
+    assert tab.store.saved == [str(tmp_path / "ds.xlsx")] and tab.unsaved is False
+    assert asked["initialfile"] == "ds.xlsx"   # mặc định đúng file đang mở
+
+
+def test_offer_save_no_does_not_write(monkeypatch, tmp_path, no_threads_no_popups):
+    tab = _save_tab(tmp_path)
+    no_threads_no_popups.askyesno.return_value = False
+    monkeypatch.setattr(gui.filedialog, "asksaveasfilename", MagicMock())
+    gui.AccountTab._offer_save(tab, "Hoàn thành: 1 thành công, 0 thất bại")
+    assert tab.store.saved == [] and tab.unsaved is True
+    gui.filedialog.asksaveasfilename.assert_not_called()
+
+
+def test_offer_save_skipped_when_nothing_changed(tmp_path, no_threads_no_popups):
+    tab = _save_tab(tmp_path, unsaved=False)
+    gui.AccountTab._offer_save(tab, "x")
+    no_threads_no_popups.askyesno.assert_not_called()
+
+
+def _unsaved_tab(tmp_path, save_ok=True):
+    tab = _save_tab(tmp_path)
+    tab.name = "A"
+    tab._save_as = MagicMock(return_value=save_ok)
+    return tab
+
+
+@pytest.mark.parametrize("answer,save_ok,expected,saved", [
+    (None, True, False, False),    # Hủy -> không thoát / không mở file khác
+    (False, True, True, False),    # Không lưu -> làm tiếp
+    (True, True, True, True),      # Lưu được -> làm tiếp
+    (True, False, False, True),    # Bấm Hủy ở hộp thoại Lưu / lưu lỗi -> dừng lại, không mất kết quả
+])
+def test_confirm_unsaved(tmp_path, no_threads_no_popups, answer, save_ok, expected, saved):
+    tab = _unsaved_tab(tmp_path, save_ok)
+    no_threads_no_popups.askyesnocancel.return_value = answer
+    assert gui.AccountTab.confirm_unsaved(tab, "thoát") is expected
+    assert tab._save_as.called is saved
+
+
+def test_confirm_unsaved_skips_when_saved(tmp_path, no_threads_no_popups):
+    tab = _unsaved_tab(tmp_path)
+    tab.unsaved = False
+    assert gui.AccountTab.confirm_unsaved(tab, "thoát") is True
+    no_threads_no_popups.askyesnocancel.assert_not_called()
+
+
+def test_close_asks_to_save_unsaved_tabs(tmp_path, no_threads_no_popups):
+    tab = _unsaved_tab(tmp_path)
+    tab.is_running, tab.sender = False, None
+    tab.confirm_unsaved = lambda action, can_cancel=True: gui.AccountTab.confirm_unsaved(tab, action, can_cancel)
+    app = SimpleNamespace(tabs={"A": tab}, destroy=MagicMock())
+    app.confirm_all_unsaved = lambda action, can_cancel=True: gui.ZaloSenderApp.confirm_all_unsaved(app, action, can_cancel)
+    no_threads_no_popups.askyesnocancel.return_value = None
+    gui.ZaloSenderApp._on_close(app)
+    app.destroy.assert_not_called()              # Hủy -> không thoát
+    no_threads_no_popups.askyesnocancel.return_value = False
+    gui.ZaloSenderApp._on_close(app)
+    app.destroy.assert_called_once()
+
+
+def test_import_asks_before_replacing_unsaved(monkeypatch, tmp_path, no_threads_no_popups):
+    tab = _unsaved_tab(tmp_path)
+    tab.confirm_unsaved = MagicMock(return_value=False)
+    opened = MagicMock()
+    monkeypatch.setattr(gui.filedialog, "askopenfilename", opened)
+    gui.AccountTab.import_excel(tab)
+    tab.confirm_unsaved.assert_called_once()
+    opened.assert_not_called()
+
+
+def test_assigning_messages_is_not_unsaved(no_threads_no_popups):
+    tab = SimpleNamespace(store=SimpleNamespace(set_message=MagicMock()), tree=MagicMock(), unsaved=False,
+                          statuses=[])
+    tab._status = lambda text, color="gray": tab.statuses.append(text)
+    gui.AccountTab._save_messages(tab, [0, 1], "Chào")
+    assert tab.unsaved is False   # nội dung không ghi vào file -> không hỏi lưu
+
+
+def test_sender_does_not_write_excel_per_message():
+    import sender
+    store = SimpleNamespace(set_status=MagicMock(), save=MagicMock())
+    bs = SimpleNamespace(store=store, on_status=None)
+    sender.BatchSender._set(bs, 0, "ok")
+    store.save.assert_not_called()

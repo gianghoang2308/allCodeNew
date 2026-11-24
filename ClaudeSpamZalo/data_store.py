@@ -149,6 +149,7 @@ class ContactStore:
         self.loaded = False
         self._headers = {}   # tên nội bộ -> tiêu đề gốc trong file, để ghi lại y nguyên
         self._cols = {}      # trường (FIELD_ALIASES) -> tên cột thực tế trong df
+        self._original = {}  # cột Nội dung / Thông báo có sẵn trong file gốc -> giá trị gốc
 
     def load(self, filepath: str):
         self.path = Path(filepath)
@@ -162,6 +163,9 @@ class ContactStore:
         self._cols = {field: next((a for a in names if a in self.df.columns), None)
                       for field, names in FIELD_ALIASES.items()}
         self._drop_blank_rows()
+        # Giá trị gốc của cột Nội dung / Thông báo (nếu file có sẵn) -> lúc lưu ghi lại y nguyên, không ghi tin đã gán
+        self._original = {c: self.df[c].copy() for c in (self._cols.get('noidung'), 'thongbao')
+                          if c and c in self.df.columns}
         if 'trangthai' not in self.df.columns:
             self.df['trangthai'] = cfg.STATUS_PENDING
         else:   # file chuẩn có sẵn cột Trạng thái nhưng ô trống
@@ -325,6 +329,23 @@ class ContactStore:
         if self.loaded:
             self.df.at[idx, 'thongbao'] = note
 
+    def _export_frame(self) -> pd.DataFrame:
+        """Bảng để ghi file: chỉ thêm trạng thái Đã gửi / Chưa gửi. KHÔNG ghi nội dung tin nhắn và lý do lỗi;
+        cột Nội dung / Thông báo có sẵn trong file gốc thì giữ nguyên giá trị gốc, cột tool tự thêm thì bỏ."""
+        out = self.df.copy()
+        for col in (self._cols.get('noidung'), 'thongbao'):
+            if not col or col not in out.columns:
+                continue
+            if col in self._original:
+                out[col] = self._original[col].reindex(out.index)
+                if col == 'thongbao':   # dòng nay đã gửi: bỏ lý do lỗi cũ (vd "Không tìm thấy" cạnh "Đã gửi")
+                    out.loc[out['trangthai'] == cfg.STATUS_OK, col] = ""
+            else:
+                out = out.drop(columns=col)
+        if 'trangthai' in out.columns:
+            out['trangthai'] = out['trangthai'].where(out['trangthai'] == cfg.STATUS_OK, cfg.STATUS_PENDING)
+        return out
+
     def save(self, filepath: str | None = None) -> bool:
         """Trả về False nếu không ghi được (thường do file đang mở trong Excel)."""
         if not self.loaded:
@@ -339,7 +360,7 @@ class ContactStore:
             )
             os.close(fd)
             temp_path = Path(temp_name)
-            self.df.rename(columns=self._headers).to_excel(temp_path, index=False)
+            self._export_frame().rename(columns=self._headers).to_excel(temp_path, index=False)
             os.replace(temp_path, save_path)
             return True
         except OSError as e:

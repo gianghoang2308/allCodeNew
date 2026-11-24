@@ -1,9 +1,7 @@
-"""Shared SMS/Zalo notice templates plus optional local custom templates.
+"""Mẫu tin nhắn do người dùng tự tạo (không còn mẫu dựng sẵn).
 
-Mẫu mặc định (có builtin_id) giờ sửa/xóa được: templates.json lưu thêm
-  {"builtin_id": ..., "name", "text", "group"}  -> mẫu mặc định đã sửa
-  {"builtin_id": ..., "deleted": true}          -> mẫu mặc định đã xóa
-Mẫu tự tạo lưu như cũ (không có builtin_id)."""
+File templates.json cũ có thể còn mục của mẫu mặc định trước đây (có builtin_id, deleted...):
+các mục đó bị bỏ qua khi đọc và không được ghi lại."""
 import json
 import sys
 from pathlib import Path
@@ -14,10 +12,10 @@ _ROOT = str(Path(__file__).resolve().parents[1])
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from shared_notice_templates import DEFAULT_NOTICE_TEMPLATES, NOTICE_GROUPS
+from shared_notice_templates import NOTICE_GROUPS
 
 GROUPS = NOTICE_GROUPS
-DEFAULT_TEMPLATES = [dict(t) for t in DEFAULT_NOTICE_TEMPLATES]
+DEFAULT_TEMPLATES: list[dict] = []   # không có mẫu dựng sẵn
 LEGACY_DEFAULT_NAMES = {
     "Mẫu 3", "Mẫu 5", "Mẫu 6",
     "Nhắc thanh toán", "Sắp đến hạn", "Quá hạn", "Quá hạn kéo dài", "Thông báo cuối",
@@ -44,42 +42,16 @@ def load() -> list[dict]:
         data = []
     data = [t for t in data if isinstance(t, dict)]
 
-    overrides = {t["builtin_id"]: t for t in data if isinstance(t.get("builtin_id"), str)}
-    result = []
-    for d in DEFAULT_TEMPLATES:
-        o = overrides.get(d["builtin_id"])
-        if o and o.get("deleted"):
-            continue
-        t = dict(d)
-        if o and isinstance(o.get("name"), str) and "text" in o:
-            t.update(name=o["name"], text=str(o["text"]), group=_group(o))
-        result.append(t)
-
-    result += [
+    return [
         {"name": str(t["name"]), "text": str(t["text"]), "group": _group(t)}
         for t in data if isinstance(t.get("name"), str) and "text" in t
-        and not t.get("builtin_id") and t["name"] not in LEGACY_DEFAULT_NAMES
+        and not any(t.get(k) for k in ("builtin_id", "deleted", "deleted_builtin")) and t["name"] not in LEGACY_DEFAULT_NAMES
     ]
-    return result
 
 
 def save(templates: list[dict]) -> None:
     cfg.TEMPLATES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    defaults = {d["builtin_id"]: d for d in DEFAULT_TEMPLATES}
-    present = {t["builtin_id"] for t in templates if t.get("builtin_id") in defaults}
-    out = []
-    for t in templates:
-        bid = t.get("builtin_id")
-        if bid in defaults:
-            d = defaults[bid]
-            if (t["name"], t["text"], _group(t)) != (d["name"], d["text"], _group(d)):   # chỉ lưu mẫu đã sửa
-                out.append({"builtin_id": bid, "name": t["name"], "text": t["text"], "group": _group(t)})
-        else:
-            out.append({k: v for k, v in t.items() if k != "builtin_id"})
-    out += [{"builtin_id": bid, "deleted": True} for bid in defaults if bid not in present]
+    out = [{k: v for k, v in t.items() if k not in ("builtin_id", "deleted", "deleted_builtin")}
+           for t in templates if not t.get("builtin_id")]
     cfg.TEMPLATES_FILE.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
 
-
-def restore_defaults(templates: list[dict]) -> list[dict]:
-    """Đưa lại các mẫu mặc định (bản gốc) lên đầu, giữ nguyên mẫu tự tạo."""
-    return [dict(d) for d in DEFAULT_TEMPLATES] + [t for t in templates if not t.get("builtin_id")]

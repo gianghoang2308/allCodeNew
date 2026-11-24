@@ -303,21 +303,24 @@ object AppState {
 
     // ---------------- Mẫu tin ----------------
 
+    /** Chỉ mẫu người dùng tự tạo; mẫu có sẵn của bản cũ lưu trong file bị bỏ. Chưa có file / file hỏng -> danh sách trống. */
     private fun loadTemplates(): List<Template> = try {
         val arr = JSONArray(templatesFile.readText())
-        val objs = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
-        val items = objs.filter { it.has("name") && it.has("text") }
-            .map { Template(it.getString("name"), it.getString("text"), Tpl.groupOf(it.optString("group", ""))) }
-        // Đã lưu bằng bản cho sửa/xóa cả mẫu có sẵn: file là danh sách đầy đủ, không tự thêm lại mẫu mặc định đã xóa
-        if (prefs.getBoolean(TEMPLATES_FULL, false)) items else Tpl.mergeLoaded(items, objs.any { it.has("group") })
+        val items = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.filter { it.has("name") && it.has("text") }
+            .map { Template(it.getString("name"), it.getString("text"), Tpl.groupOf(it.optString("group", "")), it.optBoolean("builtin")) }
+        Tpl.userTemplates(items).also { user ->
+            // File của bản cũ còn mẫu có sẵn -> ghi lại chỉ còn mẫu người dùng (mẫu cũ không quay lại)
+            if (user.size != arr.length()) runCatching { saveTemplates(user) }
+        }
     } catch (e: Exception) {
-        Tpl.DEFAULT_TEMPLATES
+        emptyList()
     }
 
-    /** Thêm mẫu (index = null) hoặc sửa thẳng mẫu thứ index (kể cả mẫu có sẵn). false nếu trùng tên với mẫu khác (không lưu). */
+    /** Thêm mẫu (index = null) hoặc sửa thẳng mẫu thứ index. false nếu trùng tên với mẫu khác (không lưu). */
     fun putTemplate(index: Int?, t: Template): Boolean {
         val list = templates.value.toMutableList()
         val i = index?.takeIf { it in list.indices }
+        if (Tpl.isRetiredBuiltin(t.name)) return false   // tên mẫu có sẵn của bản cũ: lúc đọc file sẽ bị bỏ -> không cho đặt
         if (list.withIndex().any { (j, x) -> j != i && Tpl.norm(x.name) == Tpl.norm(t.name) }) return false
         val old = i?.let { list[it] }
         if (i == null) list.add(t.copy(builtin = false)) else list[i] = t.copy(builtin = false)
@@ -335,9 +338,10 @@ object AppState {
         return true
     }
 
-    private const val TEMPLATES_FULL = "templates_full"
+    /** Cờ của bản cũ (file mẫu là danh sách đầy đủ gồm cả mẫu có sẵn); không còn dùng, xóa khi lưu. */
+    private const val LEGACY_TEMPLATES_FULL = "templates_full"
 
-    /** Lưu toàn bộ danh sách mẫu (cả mẫu có sẵn đã sửa); mẫu đã xóa không tự hiện lại. */
+    /** Lưu toàn bộ danh sách mẫu người dùng (không có mẫu có sẵn). */
     fun saveTemplates(list: List<Template>) {
         templates.value = list
         val arr = JSONArray()
@@ -345,7 +349,7 @@ object AppState {
         val tmp = File(templatesFile.path + ".tmp")
         tmp.writeText(arr.toString(2))
         tmp.renameTo(templatesFile)
-        prefs.edit().putBoolean(TEMPLATES_FULL, true).apply()
+        prefs.edit().remove(LEGACY_TEMPLATES_FULL).apply()
     }
 
     // ---------------- Theo dõi tin đang gửi ----------------

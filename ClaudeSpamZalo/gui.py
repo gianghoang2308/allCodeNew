@@ -185,7 +185,8 @@ class TextDialog(ctk.CTkToplevel):
         if not text or (self.name_entry and not name):
             messagebox.showwarning("Cảnh báo", "Chưa nhập đủ nội dung", parent=self)
             return
-        self.on_save(name, text)
+        if self.on_save(name, text) is False:   # vd tên mẫu không hợp lệ -> giữ popup mở để sửa
+            return
         self.destroy()
 
 
@@ -197,6 +198,7 @@ class AccountTab(ctk.CTkFrame):
         self.app = app
         self.account = account
         self.store = ContactStore()
+        self.unsaved = False   # có thay đổi (trạng thái gửi / nội dung) chưa ghi ra file Excel
         self.sender: BatchSender | None = None
         self.is_running = False   # đang gửi / đăng nhập / kiểm tra (trình duyệt đang giữ profile)
         self.logging_in = False   # đang chạy nút Đăng nhập (cửa sổ QR thật thì xem zalo_client.qr_owner())
@@ -417,11 +419,8 @@ class AccountTab(ctk.CTkFrame):
             msg = text[idx] if isinstance(text, dict) else text
             self.store.set_message(idx, msg)
             self.tree.set(str(idx), "noidung", preview(msg))
-        if self.store.save():
-            self._status(f"Đã lưu nội dung {len(rows)} dòng", COLOR_OK)
-        else:
-            self._status("Chưa ghi được file Excel (đang mở trong Excel?). Nội dung mới vẫn dùng khi gửi; "
-                         "đóng Excel rồi bấm Xuất Excel để lưu.", "orange")
+        # Nội dung đã gán chỉ dùng khi gửi, không ghi vào file Excel -> không đánh dấu "chưa lưu"
+        self._status(f"Đã gán nội dung {len(rows)} dòng", COLOR_OK)
 
     def on_click_check(self, event):
         if self.tree.identify("region", event.x, event.y) != "cell":
@@ -442,6 +441,8 @@ class AccountTab(ctk.CTkFrame):
 
     # ================== IMPORT / EXPORT ==================
     def import_excel(self):
+        if not self.confirm_unsaved("mở file khác"):
+            return
         path = filedialog.askopenfilename(filetypes=[("Excel files", "*.xlsx *.xls")])
         if not path:
             return
@@ -456,6 +457,7 @@ class AccountTab(ctk.CTkFrame):
             messagebox.showerror("Lỗi", f"Không đọc được file Excel:\n{e}")
             return
         auto = self.store.auto_assign(self.app.template_panel.templates)
+        self.unsaved = False
         self._populate()
         self.lbl_file.configure(text=f"Excel: {os.path.basename(path)} ({len(self.store)} dòng)")
         self._status(f"Đã tải {len(self.store)} dòng, tự gán mẫu cho {auto} dòng", COLOR_OK)
@@ -464,15 +466,52 @@ class AccountTab(ctk.CTkFrame):
         if not self.store.loaded:
             messagebox.showwarning("Cảnh báo", "Không có dữ liệu để xuất")
             return
-        path = filedialog.asksaveasfilename(defaultextension=".xlsx", filetypes=[("Excel files", "*.xlsx")])
-        if path:
-            if self.store.save(path):
-                messagebox.showinfo("Thành công", f"Đã xuất file:\n{path}")
-            else:
-                messagebox.showwarning(
-                    "Chưa xuất được Excel",
-                    "Không ghi được file. Hãy kiểm tra quyền ghi và đóng file nếu đang mở trong Excel, rồi thử lại.",
-                )
+        self._save_as()
+
+    def _save_as(self) -> bool:
+        """Hộp thoại Lưu (mặc định đúng file Excel đang mở) rồi ghi. True nếu đã lưu."""
+        kw = {}
+        if self.store.path:
+            kw = {"initialdir": str(self.store.path.parent), "initialfile": self.store.path.name}
+        path = filedialog.asksaveasfilename(defaultextension=".xlsx", filetypes=[("Excel files", "*.xlsx")], **kw)
+        if not path:
+            return False
+        if self.store.save(path):
+            self.unsaved = False
+            messagebox.showinfo("Thành công", f"Đã lưu file:\n{path}")
+            return True
+        messagebox.showwarning(
+            "Chưa lưu được Excel",
+            "Không ghi được file. Hãy kiểm tra quyền ghi và đóng file nếu đang mở trong Excel, "
+            "rồi bấm Xuất Excel để lưu lại.",
+        )
+        return False
+
+    def confirm_unsaved(self, action: str, can_cancel: bool = True) -> bool:
+        """Còn kết quả gửi chưa lưu -> hỏi lưu trước khi <action>. False = người dùng hủy (đừng làm tiếp)."""
+        if not self.store.loaded or not self.unsaved:
+            return True
+        msg = (f"[{self.name}] Có kết quả gửi chưa lưu vào file Excel.\n"
+               f"Lưu trước khi {action}? (Không lưu thì lần sau mở file vẫn thấy \"Chưa gửi\" và có thể gửi trùng.)")
+        if not can_cancel:
+            if messagebox.askyesno("Lưu kết quả", msg):
+                self._save_as()
+            return True
+        answer = messagebox.askyesnocancel("Lưu kết quả", msg)
+        if answer is None:
+            return False
+        if answer:
+            return self._save_as()   # bấm Hủy ở hộp thoại Lưu / lưu lỗi -> không làm tiếp, tránh mất kết quả
+        return True
+
+    def _offer_save(self, summary: str):
+        """Gửi xong: hỏi có lưu kết quả ra file Excel không (không còn tự ghi file sau mỗi tin)."""
+        if not self.store.loaded or not self.unsaved:
+            return
+        if messagebox.askyesno("Lưu kết quả", f"{summary}\n\nBạn có muốn lưu kết quả gửi vào file Excel không?"):
+            self._save_as()
+        else:
+            self._status(f"{summary} (chưa lưu file — bấm Xuất Excel nếu cần)", "gray")
 
     # ================== ĐĂNG NHẬP / THÔNG TIN TÀI KHOẢN ==================
     def login(self, on_done=None):
@@ -641,17 +680,21 @@ class AccountTab(ctk.CTkFrame):
         threading.Thread(target=self._worker, args=(selected, delay), daemon=True).start()
 
     def _worker(self, selected, delay):
+        summary = None
         try:
             ok, fail = self.sender.run(selected, delay, skip_done=False)
-            self.after(0, self._status, f"Hoàn thành: {ok} thành công, {fail} thất bại",
-                       COLOR_OK if fail == 0 else COLOR_WARN)
+            summary = f"Hoàn thành: {ok} thành công, {fail} thất bại"
+            self.after(0, self._status, summary, COLOR_OK if fail == 0 else COLOR_WARN)
         except LoginCancelled:
             self.after(0, self._status, "Đã dừng (chưa gửi tin nào)", "gray")
         except Exception as e:
+            summary = "Gửi bị dừng do lỗi"
             self.after(0, messagebox.showerror, "Lỗi", f"[{self.name}] {e}")
             self.after(0, self._status, "Lỗi kết nối", COLOR_ERR)
         finally:
             self.after(0, self._set_running, False)
+            if summary:
+                self.after(0, self._offer_save, summary)
 
     def stop_sending(self):
         if self.sender:
@@ -663,6 +706,7 @@ class AccountTab(ctk.CTkFrame):
     # ================== CALLBACK TỪ THREAD (đã qua self.after) ==================
     def _row_status(self, idx, status):
         iid = str(idx)
+        self.unsaved = True
         if self.tree.exists(iid):
             self.tree.set(iid, "trangthai", self.store.status_text(idx))   # Đã gửi / Đang gửi... / Chưa gửi (kèm lý do lỗi)
             if status == cfg.STATUS_OK:   # gửi xong tự bỏ tích -> bấm Gửi lần nữa chỉ gửi các dòng lỗi còn tích, không gửi trùng
@@ -815,10 +859,7 @@ class TemplatePanel(ctk.CTkFrame):
         self.list.pack(fill="both", expand=True, padx=5)
         ctk.CTkButton(self, text="+ Nhập mẫu mới", command=self.add).pack(fill="x", padx=10, pady=(8, 4))
         ctk.CTkButton(self, text="🎲 Random mẫu cho người nhận", fg_color="#d35400", hover_color="#e67e22",
-                      command=self.random_pick).pack(fill="x", padx=10, pady=4)
-        ctk.CTkButton(self, text="↺ Khôi phục mẫu mặc định", height=24, fg_color="transparent", border_width=1,
-                      text_color=TEXT_DIM, font=ctk.CTkFont(size=11),
-                      command=self.restore_defaults).pack(fill="x", padx=10, pady=(4, 10))
+                      command=self.random_pick).pack(fill="x", padx=10, pady=(4, 10))
         self.random_names: set[str] | None = None   # mẫu đã tích ở lần Random trước (nhớ trong phiên)
         self.render()
 
@@ -835,13 +876,6 @@ class TemplatePanel(ctk.CTkFrame):
     def _do_random(self, tab: "AccountTab", chosen: list[dict]):
         self.random_names = {t["name"] for t in chosen}
         tab.random_templates(chosen)
-
-    def restore_defaults(self):
-        if messagebox.askyesno("Khôi phục mẫu mặc định",
-                               "Đưa lại toàn bộ mẫu mặc định về nội dung gốc?\n"
-                               "Mẫu mặc định đã sửa/xóa sẽ trở lại như ban đầu. Mẫu tự tạo giữ nguyên."):
-            self.templates = templates.restore_defaults(self.templates)
-            self._save()
 
     def set_group(self, key: str):
         self.group = key
@@ -918,20 +952,35 @@ class TemplatePanel(ctk.CTkFrame):
     def apply(self, i: int):
         self.app.current_tab().apply_template(self.templates[i]["name"], self.templates[i]["text"])
 
+    @staticmethod
+    def _retired_name(name: str) -> bool:
+        """Tên mẫu có sẵn của bản cũ: lúc mở tool sẽ bị bỏ khi đọc file -> không cho đặt (mẫu sẽ tự biến mất)."""
+        if name in templates.LEGACY_DEFAULT_NAMES:
+            messagebox.showwarning("Tên mẫu", "Tên này trùng tên mẫu cũ đã bỏ. Hãy đặt tên khác.")
+            return True
+        return False
+
     def add(self):
+        def save(name, text):
+            if self._retired_name(name):
+                return False
+            self.templates.append({"name": name, "text": text, "group": self.group})
+            self._save()
         TextDialog(self, "Nhập mẫu mới", "", "", name=f"Mẫu {len(self.templates) + 1}",
-                   **self.app.template_context(),
-                   on_save=lambda name, text: (self.templates.append(
-                       {"name": name, "text": text, "group": self.group}), self._save()))
+                   **self.app.template_context(), on_save=save)
 
     def edit(self, i: int):
         t = self.templates[i]
-        TextDialog(self, "Sửa mẫu", "", t["text"], name=t["name"], **self.app.template_context(),
-                   on_save=lambda name, text: (t.update(name=name, text=text), self._save()))
+
+        def save(name, text):
+            if self._retired_name(name):
+                return False
+            t.update(name=name, text=text)
+            self._save()
+        TextDialog(self, "Sửa mẫu", "", t["text"], name=t["name"], **self.app.template_context(), on_save=save)
 
     def remove(self, i: int):
-        note = "\n(Mẫu mặc định: muốn lấy lại thì bấm \"Khôi phục mẫu mặc định\")" if self.templates[i].get("builtin_id") else ""
-        if messagebox.askyesno("Xóa mẫu", f"Xóa mẫu \"{self.templates[i]['name']}\"?{note}"):
+        if messagebox.askyesno("Xóa mẫu", f"Xóa mẫu \"{self.templates[i]['name']}\"?"):
             del self.templates[i]
             self._save()
 
@@ -1138,9 +1187,11 @@ class ZaloSenderApp(ctk.CTk):
                 t.sender.stop()
         if not revoked:
             messagebox.showerror("Bản quyền", reason)
+            self.confirm_all_unsaved("đóng tool", can_cancel=False)
             self.destroy()
             return
         messagebox.showerror("Bản quyền", f"Bản quyền không còn hiệu lực: {reason}\nVui lòng nhập key mới.")
+        self.confirm_all_unsaved("đóng tool", can_cancel=False)
         licensing.clear()
         self.change_key = True
         self.destroy()
@@ -1157,6 +1208,8 @@ class ZaloSenderApp(ctk.CTk):
             return
         if not messagebox.askyesno("Đăng xuất", "Đăng xuất bản quyền?\nMáy này sẽ nhả slot để key dùng được trên "
                                                  "máy khác. Lần sau phải nhập lại key mới dùng được tool."):
+            return
+        if not self.confirm_all_unsaved("đăng xuất"):
             return
         try:
             licensing.deactivate(self.license_info["license_key"])
@@ -1384,6 +1437,8 @@ class ZaloSenderApp(ctk.CTk):
             return
         if not messagebox.askyesno("Xóa tài khoản", f"Xóa tài khoản \"{name}\"?"):
             return
+        if not tab.confirm_unsaved("xóa tài khoản"):
+            return
         wipe = messagebox.askyesno("Xóa tài khoản", "Xóa luôn dữ liệu đăng nhập (lần sau phải quét QR lại)?")
         acc = tab.account
         self.tabview.delete(name)
@@ -1416,7 +1471,12 @@ class ZaloSenderApp(ctk.CTk):
             for t in running:
                 if t.sender:
                     t.sender.stop()
+        if not self.confirm_all_unsaved("thoát"):
+            return
         self.destroy()
+
+    def confirm_all_unsaved(self, action: str, can_cancel: bool = True) -> bool:
+        return all(t.confirm_unsaved(action, can_cancel) for t in list(self.tabs.values()))
 
 
 def main():

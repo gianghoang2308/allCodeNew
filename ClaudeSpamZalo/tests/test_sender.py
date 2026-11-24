@@ -79,10 +79,10 @@ def test_run_counts_and_statuses(tmp_path):
     assert quota == [0, 1, 2]
     hist = json.loads((profile / cfg.SEND_HISTORY_FILE).read_text())
     assert len(hist) == 2
-    # đã ghi ra file Excel
+    # KHÔNG tự ghi file Excel (gửi xong GUI hỏi người dùng có lưu không)
     s2 = ContactStore()
     s2.load(str(store.path))
-    assert s2.status(0) == cfg.STATUS_OK
+    assert s2.status(0) != cfg.STATUS_OK
 
 
 def test_skip_done_and_limit(tmp_path):

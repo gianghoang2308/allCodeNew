@@ -47,35 +47,7 @@ SAMPLE_VALUES = {"hoten": "Nguyễn Văn A", "mahd": "HD000123", "han": "20/11/2
 DEFAULT_CHIPS = list(PLACEHOLDER_LABELS.items())
 
 GROUPS = NOTICE_GROUPS
-def _template(group: str, index: int, name: str, kind: str) -> dict:
-    return {
-        "builtin_id": f"sms-{group}-{index}",
-        "group": group,
-        "name": name,
-        "text": f"VPBank {kind}: {{ten}}, HD {{hd}} QH {{dpd}}ng. Han {{han}}; min {{min}}; du no {{dn}}. LH {{lh}}.",
-    }
-
-
-# SMS dùng GSM-7, tối đa 160 ký tự. Các mẫu giữ đủ trường dữ liệu nhưng được rút gọn để
-# ngay cả tên/mã HĐ/số tiền dài thường gặp vẫn nằm trong một tin.
-DEFAULT_TEMPLATES = [
-    _template("notice", 1, "Thông báo khoản vay", "thong bao"),
-    _template("notice", 2, "Cập nhật hợp đồng", "cap nhat"),
-    _template("notice", 3, "Thông tin quá hạn", "thong tin"),
-    _template("notice", 4, "Chi tiết khoản vay", "chi tiet"),
-    _template("notice", 5, "Kiểm tra thanh toán", "kiem tra"),
-    _template("request", 1, "Đề nghị thanh toán", "de nghi"),
-    _template("request", 2, "Khắc phục quá hạn", "yeu cau"),
-    _template("request", 3, "Nhắc nghĩa vụ thanh toán", "nhac nho"),
-    _template("request", 4, "Phản hồi kế hoạch thanh toán", "phan hoi"),
-    _template("request", 5, "Ưu tiên xử lý nghĩa vụ", "uu tien"),
-    _template("warning", 1, "Cảnh báo khoản vay", "canh bao"),
-    _template("warning", 2, "Lưu ý tình trạng quá hạn", "luu y"),
-    _template("warning", 3, "Khẩn trương khắc phục", "khan truong"),
-    _template("warning", 4, "Phản hồi tình trạng thanh toán", "canh bao"),
-    _template("warning", 5, "Thông báo nghĩa vụ thanh toán", "nhac no"),
-]
-DEFAULT_AUTO_TEMPLATE = DEFAULT_TEMPLATES[0]
+DEFAULT_TEMPLATES: list[dict] = []   # không có mẫu dựng sẵn: người dùng tự thêm mẫu
 SMS_MAX_CHARS = 160
 LEGACY_DEFAULT_NAMES = {
     "Thông báo ngắn", "Nhắc trước hạn", "Đến hạn hôm nay", "Quá hạn nhẹ nhàng", "Hỗ trợ khách khó khăn",
@@ -200,16 +172,17 @@ def derive_due(songay: str) -> str:
     return "" if days is None else (datetime.now().date() - timedelta(days=days)).strftime("%d/%m/%Y")
 
 
-def auto_template_names(days: int | None) -> list[str]:
-    """Tên mẫu tự gán theo nhóm tuổi nợ."""
+def auto_group(days: int | None) -> str | None:
+    """Nhóm mẫu theo tuổi nợ: <=10 ngày Thông báo, <=30 Đề nghị, còn lại Cảnh báo."""
     if days is None:
-        return []
-    group = "notice" if days <= 10 else "request" if days <= 30 else "warning"
-    return [t["name"] for t in DEFAULT_TEMPLATES if t["group"] == group]
+        return None
+    return "notice" if days <= 10 else "request" if days <= 30 else "warning"
 
 
 def auto_template(templates: list[dict], days: int | None) -> dict | None:
-    return next((t for t in (find_template(templates, n) for n in auto_template_names(days)) if t), None)
+    """Mẫu tự gán: mẫu đầu tiên của người dùng thuộc nhóm tuổi nợ; không có thì None (dòng để trống)."""
+    group = auto_group(days)
+    return next((t for t in templates if t.get("group") == group), None) if group else None
 
 
 def find_template(templates: list[dict], name: str | None) -> dict | None:
@@ -218,19 +191,20 @@ def find_template(templates: list[dict], name: str | None) -> dict | None:
 
 
 def load() -> list[dict]:
+    """Chỉ mẫu người dùng tự tạo; bỏ mục mẫu mặc định cũ (builtin_id/deleted) còn sót trong file."""
     try:
         data = json.loads(TEMPLATES_FILE.read_text(encoding="utf-8"))
-        if isinstance(data, list):
-            custom = [
-                {"name": str(t["name"]), "text": str(t["text"]),
-                 "group": t.get("group") if isinstance(t.get("group"), str) and t["group"] in GROUPS else "notice"}
-                for t in data if isinstance(t, dict) and isinstance(t.get("name"), str) and "text" in t
-                and not t.get("builtin_id") and t["name"] not in LEGACY_DEFAULT_NAMES
-            ]
-            return [dict(t) for t in DEFAULT_TEMPLATES] + custom
     except (FileNotFoundError, ValueError):
-        pass
-    return [dict(t) for t in DEFAULT_TEMPLATES]
+        return []
+    if not isinstance(data, list):
+        return []
+    return [
+        {"name": str(t["name"]), "text": str(t["text"]),
+         "group": t.get("group") if isinstance(t.get("group"), str) and t["group"] in GROUPS else "notice"}
+        for t in data if isinstance(t, dict) and isinstance(t.get("name"), str) and "text" in t
+        and not any(t.get(k) for k in ("builtin_id", "deleted", "deleted_builtin"))
+        and t["name"] not in LEGACY_DEFAULT_NAMES
+    ]
 
 
 def worst_case_info(text: str) -> tuple[int, int]:
@@ -243,6 +217,7 @@ def worst_case_info(text: str) -> tuple[int, int]:
 def save(templates: list[dict]) -> None:
     APP_DIR.mkdir(parents=True, exist_ok=True)
     tmp = TEMPLATES_FILE.with_suffix(".tmp")
-    custom = [{k: v for k, v in t.items() if k != "builtin_id"} for t in templates if not t.get("builtin_id")]
+    custom = [{k: v for k, v in t.items() if k not in ("builtin_id", "deleted", "deleted_builtin")}
+              for t in templates if not t.get("builtin_id")]
     tmp.write_text(json.dumps(custom, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, TEMPLATES_FILE)

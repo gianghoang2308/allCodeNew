@@ -8,83 +8,76 @@ from data_store import PLACEHOLDER_RE, PLACEHOLDER_LABELS
 
 
 # ---------------- templates ----------------
-def test_load_defaults_when_missing():
-    data = templates.load()
-    assert len(data) == len(templates.DEFAULT_TEMPLATES)
-    data[0]["text"] = "changed"   # bản sao, không sửa mẫu gốc
-    assert templates.DEFAULT_TEMPLATES[0]["text"] != "changed"
+SAMPLE = [
+    {"name": "TB riêng", "text": "Chào {hoten}, HĐ {mahd}\nDòng 2", "group": "notice"},
+    {"name": "ĐN riêng", "text": "Đề nghị {hoten} trả {sotien}", "group": "request"},
+    {"name": "CB riêng", "text": "Cảnh báo {hoten}", "group": "warning"},
+]
 
 
-def test_save_load_roundtrip_unicode():
-    items = templates.load() + [{"name": "Mẫu Ư", "text": "Chào {hoten}\nDòng 2"}]
-    templates.save(items)
-    loaded = templates.load()
-    assert loaded[:len(templates.DEFAULT_TEMPLATES)] == templates.DEFAULT_TEMPLATES
-    assert loaded[-1] == {"name": "Mẫu Ư", "text": "Chào {hoten}\nDòng 2", "group": "notice"}
-    assert "Mẫu Ư" in cfg.TEMPLATES_FILE.read_text(encoding="utf-8")
-
-
-def test_corrupt_or_wrong_type_falls_back():
-    cfg.TEMPLATES_FILE.write_text("{oops", encoding="utf-8")
-    assert len(templates.load()) == len(templates.DEFAULT_TEMPLATES)
-    cfg.TEMPLATES_FILE.write_text('{"a": 1}', encoding="utf-8")
-    assert len(templates.load()) == len(templates.DEFAULT_TEMPLATES)
-
-
-def test_unchanged_defaults_roundtrip():
-    templates.save(templates.load())
-    assert templates.load() == templates.DEFAULT_TEMPLATES
-
-
-def test_default_templates_can_be_deleted_and_restored():
-    templates.save([])   # xóa hết, kể cả mẫu mặc định
-    assert templates.load() == []
-    custom = {"name": "Riêng", "text": "x", "group": "notice"}
-    templates.save(templates.restore_defaults([custom]))
-    assert templates.load() == templates.DEFAULT_TEMPLATES + [custom]
-
-
-def test_default_template_can_be_edited():
-    items = templates.load()
-    del items[1]
-    items[0].update(name="Đã sửa", text="Nội dung mới {hoten}")
-    templates.save(items)
-    loaded = templates.load()
-    assert len(loaded) == len(templates.DEFAULT_TEMPLATES) - 1
-    assert loaded[0]["name"] == "Đã sửa" and loaded[0]["text"] == "Nội dung mới {hoten}"
-    assert loaded[0]["builtin_id"] == templates.DEFAULT_TEMPLATES[0]["builtin_id"]
-    assert templates.DEFAULT_TEMPLATES[1]["name"] not in [t["name"] for t in loaded]
-
-
-def test_default_templates_valid():
-    names = [t["name"] for t in templates.DEFAULT_TEMPLATES]
-    assert len(names) == len(set(names)) == 15
-    assert templates.GROUPS == {
+def test_no_builtin_templates():
+    from shared_notice_templates import DEFAULT_NOTICE_TEMPLATES, NOTICE_GROUPS
+    assert templates.DEFAULT_TEMPLATES == [] and DEFAULT_NOTICE_TEMPLATES == ()
+    assert not hasattr(templates, "restore_defaults")
+    assert templates.GROUPS == NOTICE_GROUPS == {
         "notice": "Thông báo",
         "request": "Đề nghị",
         "warning": "Cảnh báo",
     }
-    assert {g: sum(t["group"] == g for t in templates.DEFAULT_TEMPLATES) for g in templates.GROUPS} == {
-        "notice": 5, "request": 5, "warning": 5,
-    }
-    for t in templates.DEFAULT_TEMPLATES:
-        assert t["text"].strip() and "\n" in t["text"]
-        assert "VPB TB" not in t["text"]
+
+
+def test_load_empty_when_missing():
+    assert templates.load() == []
+
+
+def test_save_load_roundtrip_unicode():
+    items = [dict(t) for t in SAMPLE] + [{"name": "Mẫu Ư", "text": "Chào {hoten}\nDòng 2"}]
+    templates.save(items)
+    loaded = templates.load()
+    assert loaded[:3] == SAMPLE
+    assert loaded[-1] == {"name": "Mẫu Ư", "text": "Chào {hoten}\nDòng 2", "group": "notice"}
+    assert "Mẫu Ư" in cfg.TEMPLATES_FILE.read_text(encoding="utf-8")
+    templates.save([])
+    assert templates.load() == []
+
+
+def test_corrupt_or_wrong_type_gives_empty():
+    cfg.TEMPLATES_FILE.write_text("{oops", encoding="utf-8")
+    assert templates.load() == []
+    cfg.TEMPLATES_FILE.write_text('{"a": 1}', encoding="utf-8")
+    assert templates.load() == []
+
+
+def test_old_builtin_entries_are_dropped():
+    old = [
+        {"builtin_id": "notice-1", "deleted": True},
+        {"builtin_id": "notice-2", "name": "Đã sửa", "text": "x", "group": "notice"},
+        {"deleted_builtin": "warning-1"},
+        {"name": "Quá hạn", "text": "mẫu cũ"},   # LEGACY_DEFAULT_NAMES
+        "junk",
+        {"name": "Riêng", "text": "y", "group": "weird"},
+    ]
+    cfg.TEMPLATES_FILE.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+    loaded = templates.load()
+    assert loaded == [{"name": "Riêng", "text": "y", "group": "notice"}]
+    templates.save(loaded + [{"name": "Lạ", "text": "z", "builtin_id": "x-1"}])
+    saved = json.loads(cfg.TEMPLATES_FILE.read_text(encoding="utf-8"))
+    assert saved == [{"name": "Riêng", "text": "y", "group": "notice"}]
+    assert not any("builtin_id" in t or "deleted" in t for t in saved)
+
+
+def test_template_placeholders_known():
+    for t in SAMPLE:
         for m in PLACEHOLDER_RE.finditer(t["text"]):
             assert data_store.field_for(m.group(1)) in PLACEHOLDER_LABELS, (t["name"], m.group(0))
 
 
-def test_sms_zalo_use_the_same_source_templates():
-    from shared_notice_templates import DEFAULT_NOTICE_TEMPLATES
-    assert templates.DEFAULT_TEMPLATES == [dict(t) for t in DEFAULT_NOTICE_TEMPLATES]
-
-
-def test_shipped_templates_json_parses():
+def test_shipped_templates_json_is_empty():
     shipped = cfg.Path(__file__).resolve().parent.parent / "templates.json"
     data = json.loads(shipped.read_text(encoding="utf-8"))
-    assert isinstance(data, list) and all({"name", "text"} <= set(t) for t in data)
+    assert data == []
     cfg.TEMPLATES_FILE.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    assert len(templates.load()) == 15
+    assert templates.load() == []
 
 
 # ---------------- accounts ----------------

@@ -15,7 +15,13 @@ def make_xlsx(path, header, rows):
     return path
 
 
-TPLS = [dict(t) for t in st.DEFAULT_TEMPLATES]
+# Không còn mẫu dựng sẵn: test tự định nghĩa mẫu mẫu.
+TPLS = [
+    {"name": "TB 1", "text": "VPBank thong bao: {ten}, HD {hd}. LH {lh}.", "group": "notice"},
+    {"name": "DN 1", "text": "VPBank de nghi: {ten}, HD {hd}. LH {lh}.", "group": "request"},
+    {"name": "CB 1", "text": "VPBank canh bao: {ten}, HD {hd}. LH {lh}.", "group": "warning"},
+]
+LONG_TEXT = "VPBank khan truong: {ten}, HD {hd} QH {dpd}ng. Han {han}; min {min}; du no {dn}. LH {lh}."
 
 
 def test_aliases_phone_zero_and_formats(tmp_path):
@@ -79,9 +85,7 @@ def test_done_marks_and_auto_template(tmp_path):
     rows, _ = main.load_excel(p, TPLS)
     assert [r["status"] for r in rows[:3]] == ["Đã gửi", "Đã gửi", main.UNCONFIRMED]
     assert [r["selected"] for r in rows[:4]] == [False, False, False, True]
-    assert rows[0]["template"] == st.DEFAULT_AUTO_TEMPLATE["name"] + " (tự động)"
-    assert rows[1]["template"] == st.DEFAULT_AUTO_TEMPLATE["name"] + " (tự động)"
-    assert rows[2]["template"] == st.DEFAULT_AUTO_TEMPLATE["name"] + " (tự động)"
+    assert [r["template"] for r in rows[:3]] == ["TB 1 (tự động)"] * 3
     assert rows[3]["template"] == "Excel"
     # file xuất giữa lúc đang gửi: "Đang gửi" = đã giao cho điện thoại -> không tự tích gửi lại
     assert rows[4]["status"] == main.UNCONFIRMED and rows[4]["selected"] is False
@@ -89,6 +93,18 @@ def test_done_marks_and_auto_template(tmp_path):
     assert [main.sent_label(r["status"]) for r in rows[5:]] == ["Đã tới máy", "Đã gửi đi"]
     assert [r["selected"] for r in rows[5:]] == [False, False]
     assert all(r["rendered"] for r in rows)
+
+
+def test_no_templates_leaves_rows_without_template(tmp_path):
+    p = make_xlsx(tmp_path / "e.xlsx", ["Họ tên", "Mã hợp đồng", "Số điện thoại", "Số ngày quá hạn", "Nội dung"],
+                  [["A", "H1", "0911111111", 3, None], ["B", "H2", "0911111112", 45, None],
+                   ["C", "H3", "0911111113", 15, "Tin riêng"]])
+    rows, _ = main.load_excel(p, [])
+    assert [r["template"] for r in rows] == ["", "", "Excel"]
+    assert rows[0]["message"] == "" and "Chưa có nội dung" in rows[0]["error"]
+    # chỉ có mẫu Thông báo: dòng 45 ngày (Cảnh báo) để trống
+    rows, _ = main.load_excel(p, TPLS[:1])
+    assert [r["template"] for r in rows] == ["TB 1 (tự động)", "", "Excel"]
 
 
 def make_row(name="Nguyễn Thị Thanh Hương", message=None, **fields):
@@ -100,9 +116,8 @@ def make_row(name="Nguyễn Thị Thanh Hương", message=None, **fields):
 
 
 def test_render_blocks_messages_over_one_sms():
-    longest = max(st.DEFAULT_TEMPLATES, key=lambda t: st.worst_case_info(t["text"])[0])
     name = "Nguyễn Thị Thanh Hương Lan Anh Phương Thảo Bảo Ngọc"   # tên rất dài
-    r = make_row(name=name, message=longest["text"], han="20/11/2026", tongduno="10.000.000")
+    r = make_row(name=name, message=LONG_TEXT, han="20/11/2026", tongduno="10.000.000")
     full = st.remove_accents(st.fill(r["message"], lambda n: main.row_value(r, n)))
     text = main.render_message(r)
     assert text == full
@@ -139,10 +154,9 @@ def test_sent_label():
 
 def test_preview_text_matches_sent_text():
     """Khung xem trước dùng render_text giống hệt nội dung gửi."""
-    longest = max(st.DEFAULT_TEMPLATES, key=lambda t: st.worst_case_info(t["text"])[0])
-    r = make_row(name="Nguyễn Thị Thanh Hương Lan Anh Phương Thảo Bảo Ngọc", message=longest["text"],
+    r = make_row(name="Nguyễn Thị Thanh Hương Lan Anh Phương Thảo Bảo Ngọc", message=LONG_TEXT,
                  han="20/11/2026", tongduno="10.000.000")
-    preview = main.render_text(longest["text"], lambda n: main.row_value(r, n))
+    preview = main.render_text(LONG_TEXT, lambda n: main.row_value(r, n))
     assert preview == main.render_message(r) and st.sms_info(preview)[1] > 1
 
 

@@ -748,9 +748,7 @@ class TemplatePanel(QFrame):
             c.addWidget(body)
             self.bodies.append((body, t))
             row = QHBoxLayout()
-            actions = [("Sao chép", self.copy), ("Áp dụng", self.apply)]
-            if not t.get("builtin_id"):
-                actions.extend((("Sửa", self.edit), ("Xóa", self.remove)))
+            actions = [("Sao chép", self.copy), ("Áp dụng", self.apply), ("Sửa", self.edit), ("Xóa", self.remove)]
             for text, cmd in actions:
                 b = QPushButton(text)
                 b.setMinimumWidth(10)
@@ -803,6 +801,9 @@ class TemplatePanel(QFrame):
     def _name_taken(self, name, skip=None):
         if any(t is not skip and t["name"] == name for t in self.templates):
             QMessageBox.warning(self, "Trùng tên", "Tên mẫu đã tồn tại. Hãy chọn tên khác.")
+            return True
+        if name in st.LEGACY_DEFAULT_NAMES:   # tên mẫu cũ đã bỏ: lúc đọc file sẽ bị bỏ -> mẫu tự biến mất
+            QMessageBox.warning(self, "Trùng tên", "Tên này trùng tên mẫu cũ đã bỏ. Hãy chọn tên khác.")
             return True
         return False
 
@@ -957,7 +958,7 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.select_none)
         controls.addStretch()
         self.no_accent = QCheckBox("Gửi không dấu (GSM-7, tối đa 1 SMS)")
-        self.no_accent.setToolTip("Bắt buộc gửi không dấu để mỗi mẫu mặc định luôn nằm trong một SMS.")
+        self.no_accent.setToolTip("Bắt buộc gửi không dấu để mỗi tin nằm gọn trong một SMS.")
         self.no_accent.setChecked(True)
         self.no_accent.setEnabled(False)
         controls.addWidget(self.no_accent)
@@ -1091,7 +1092,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Đã import",
                                     f"Đọc được {len(self.rows)} dòng.\n"
                                     f"{auto} dòng tự gán mẫu theo số ngày quá hạn.\n"
-                                    + (f"{empty} dòng chưa có nội dung (thiếu số ngày quá hạn / hạn thanh toán).\n" if empty else "")
+                                    + (f"{empty} dòng chưa có nội dung (chưa có mẫu thuộc nhóm tuổi nợ, hoặc thiếu số ngày quá hạn / hạn thanh toán).\n" if empty else "")
                                     + f"{invalid} dòng lỗi.")
         except Exception as e:
             QMessageBox.critical(self, "Lỗi", str(e))

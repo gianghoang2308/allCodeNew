@@ -9,7 +9,7 @@ import org.junit.Test
 class SessionTest {
     @Test
     fun roundTripKeepsTemplatesSelectionAndStatus() {
-        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        AppState.templates.value = SAMPLE_TEMPLATES
         AppState.importTable("kh.xlsx", listOf(
             listOf("Họ và tên", "Mã hợp đồng", "Số ngày quá hạn", "Số tiền thanh toán", "Email", "Chi nhánh"),
             listOf("Nguyễn Văn A", "HD1", "5", "1500000", "a@x.com", "Hà Nội"),
@@ -32,7 +32,7 @@ class SessionTest {
 
     @Test
     fun encodeAlwaysSavesLatestChanges() {
-        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        AppState.templates.value = SAMPLE_TEMPLATES
         AppState.importTable("a.xlsx", listOf(
             listOf("Họ và tên", "Mã hợp đồng", "Số ngày quá hạn", "Số điện thoại", "Email"),
             listOf("A", "HD1", "5", "0901234567", "a@x.com"),
@@ -50,8 +50,18 @@ class SessionTest {
     }
 
     @Test
+    fun putTemplateRejectsRetiredBuiltinName() {
+        AppState.templates.value = SAMPLE_TEMPLATES
+        val n = AppState.templates.value.size
+        // tên mẫu có sẵn của bản cũ: đọc lại file sẽ bị bỏ -> phải từ chối ngay, không để mẫu tự biến mất
+        assertFalse(AppState.putTemplate(null, AppState.templates.value[0].copy(name = "Đề nghị thanh toán")))
+        assertFalse(AppState.putTemplate(0, AppState.templates.value[0].copy(name = "thông báo khoản vay")))
+        assertEquals(n, AppState.templates.value.size)
+    }
+
+    @Test
     fun putTemplateRejectsDuplicateName() {
-        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        AppState.templates.value = SAMPLE_TEMPLATES
         val first = AppState.templates.value[0]
         val n = AppState.templates.value.size
         // không gọi saveTemplates thật (cần Context) khi trùng tên -> chỉ kiểm tra nhánh từ chối

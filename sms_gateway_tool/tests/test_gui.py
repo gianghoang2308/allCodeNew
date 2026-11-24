@@ -1,4 +1,5 @@
 """Kiểm tra giao diện chạy offscreen (không hiện cửa sổ, mọi hộp thoại được giả lập)."""
+import json
 import pathlib
 
 import pytest
@@ -9,12 +10,16 @@ import sms_gateway as gw
 import sms_templates as st
 
 LICENSE_INFO = {"license_key": "ABCD-EFGH-IJKL-MNOP", "expires_at": None}
+# Không còn mẫu dựng sẵn: mỗi nhóm 2 mẫu do "người dùng" tạo
+SAMPLE_TEMPLATES = [{"name": f"{g} {i}", "text": f"{g} {i} {{hoten}} {{mahd}}", "group": g}
+                    for g in ("notice", "request", "warning") for i in (1, 2)]
 
 
 @pytest.fixture
 def win(qapp, monkeypatch, tmp_path):
     monkeypatch.setattr(st, "APP_DIR", tmp_path)
     monkeypatch.setattr(st, "TEMPLATES_FILE", tmp_path / "sms_templates.json")
+    st.TEMPLATES_FILE.write_text(json.dumps(SAMPLE_TEMPLATES), encoding="utf-8")
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "h.sqlite3")
     monkeypatch.setattr(gw, "load_settings", lambda: {"server": "", "username": "", "password": "",
                                                       "device_id": "", "device_name": ""})
@@ -48,22 +53,40 @@ def load_rows(win, n=3):
 def test_tabs_filter_cards(win):
     p = win.template_panel
     assert p.group == "notice"
-    assert {t["group"] for _, t in p.bodies} == {"notice"} and len(p.bodies) == 5
+    assert {t["group"] for _, t in p.bodies} == {"notice"} and len(p.bodies) == 2
     assert p.group_btns["notice"].isChecked() and not p.group_btns["warning"].isChecked()
     p.group_btns["warning"].click()
     assert p.group == "warning"
-    assert {t["group"] for _, t in p.bodies} == {"warning"} and len(p.bodies) == 5
+    assert {t["group"] for _, t in p.bodies} == {"warning"} and len(p.bodies) == 2
     assert p.group_btns["warning"].isChecked() and not p.group_btns["notice"].isChecked()
 
 
 def test_random_only_current_tab(win, monkeypatch):
     load_rows(win, 20)
     win.template_panel.set_group("warning")
-    warning_names = {t["name"] for t in st.DEFAULT_TEMPLATES if t["group"] == "warning"}
+    warning_names = {t["name"] for t in SAMPLE_TEMPLATES if t["group"] == "warning"}
     rnd = next(b for b in win.template_panel.findChildren(main.QPushButton) if "Random" in b.text())
     rnd.click()
     assert {r["template"] for r in win.rows} <= warning_names
     assert all(r["rendered"] for r in win.rows)
+
+
+def test_empty_template_list(win):
+    """Không có mẫu nào: panel trống, Random báo "Chưa có mẫu nào"."""
+    st.TEMPLATES_FILE.unlink()
+    assert st.load() == []
+    p = win.template_panel
+    p.templates = st.load()
+    p.render()
+    assert p.templates == [] and p.bodies == []
+    for key in st.GROUPS:
+        p.set_group(key)
+        assert p.bodies == []
+    load_rows(win, 2)
+    rnd = next(b for b in p.findChildren(main.QPushButton) if "Random" in b.text())
+    rnd.click()
+    assert any("Chưa có mẫu nào" in str(a) for a in win.calls["warning"])
+    assert all(r["template"] == "" and r["message"] == "" for r in win.rows)
 
 
 def test_card_buttons_use_real_index(win):
@@ -200,3 +223,13 @@ def test_close_while_sending_stops_worker(win, monkeypatch):
     win.worker = fw
     win.close()
     assert fw.is_running is False and fw.waited and win.closing
+
+
+def test_name_taken_blocks_retired_builtin_names(win, monkeypatch):
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a))
+    panel = win.findChild(main.TemplatePanel)
+    retired = next(iter(st.LEGACY_DEFAULT_NAMES))
+    assert panel._name_taken(retired)   # tên mẫu cũ: đọc lại sẽ bị bỏ -> không cho đặt
+    assert not panel._name_taken("Tên chưa ai dùng 123")
+    assert len(warned) == 1

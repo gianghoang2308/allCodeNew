@@ -187,7 +187,8 @@ fun MainScreen(
                 Popup("Đã import", buildString {
                     append("Đọc được ${r.count} dòng.\n")
                     append("${r.auto} dòng tự gán mẫu theo số ngày quá hạn.\n")
-                    if (r.empty > 0) append("${r.empty} dòng chưa có nội dung (thiếu số ngày quá hạn / hạn thanh toán).\n")
+                    if (r.empty > 0) append("${r.empty} dòng chưa có nội dung (thiếu số ngày quá hạn / hạn thanh toán, hoặc nhóm tương ứng chưa có mẫu).\n")
+                    if (AppState.templates.value.isEmpty()) append("Chưa có mẫu tin nhắn nào: vào menu > Mẫu tin nhắn để thêm.\n")
                     append("${r.invalid} dòng lỗi.")
                 })
             } catch (e: Exception) {
@@ -540,6 +541,7 @@ fun MessageDialog(
                     Box {
                         OutlinedButton(onClick = { pickMenu = true }, modifier = Modifier.fillMaxWidth()) { Text(picked ?: "Dùng mẫu…") }
                         DropdownMenu(expanded = pickMenu, onDismissRequest = { pickMenu = false }) {
+                            if (templates.isEmpty()) DropdownMenuItem(text = { Text("Chưa có mẫu nào") }, enabled = false, onClick = {})
                             templates.forEach { t ->
                                 DropdownMenuItem(text = { Text(t.name) }, onClick = { tf = TextFieldValue(t.text); picked = t.name; pickMenu = false })
                             }
@@ -571,7 +573,7 @@ fun MessageDialog(
             if (!readOnly) TextButton(onClick = {
                 val text = tf.text.trim()
                 if (text.isEmpty() || (initialName != null && name.isBlank())) { warn = "Chưa nhập đủ nội dung"; return@TextButton }
-                if (!onSave(name.trim(), text, picked)) warn = "Tên mẫu đã tồn tại"
+                if (!onSave(name.trim(), text, picked)) warn = "Tên mẫu đã tồn tại hoặc trùng tên mẫu cũ đã bỏ, hãy đặt tên khác"
             }) { Text("Lưu") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(if (readOnly) "Đóng" else "Hủy") } },
@@ -592,6 +594,8 @@ private fun TemplatePickDialog(title: String, onDismiss: () -> Unit, onPick: (Te
         text = {
             Column {
             GroupTabs(all)
+            if (templates.isEmpty()) Text("Tab này chưa có mẫu. Bấm “+ Thêm mới” để tạo mẫu.", fontSize = 13.sp, color = Color.Gray,
+                modifier = Modifier.padding(vertical = 12.dp))
             LazyColumn {
                 items(templates) { i ->
                     val t = all[i]
@@ -667,6 +671,8 @@ private fun RandomDialog(count: Int, onDismiss: () -> Unit, onApply: (List<Templ
                 GroupTabs(all)
                 Text("Mỗi người nhận được 1 mẫu ngẫu nhiên trong các mẫu đã chọn của tab \"${Tpl.GROUPS[group]}\". Nội dung hiện tại sẽ bị thay.",
                     fontSize = 12.sp, color = Color.Gray)
+                if (templates.isEmpty()) Text("Tab này chưa có mẫu. Vào menu > Mẫu tin nhắn để thêm.", fontSize = 13.sp, color = Color.Gray,
+                    modifier = Modifier.padding(vertical = 12.dp))
                 LazyColumn {
                     items(templates) { t ->
                         Row(Modifier.fillMaxWidth().clickable { if (t.name in chosen) chosen.remove(t.name) else chosen.add(t.name) },
@@ -711,8 +717,12 @@ private fun TemplatesScreen(onBack: () -> Unit, onPopup: (Popup) -> Unit) {
             item {
                 Text("Khi import, ô Nội dung trống sẽ tự gán mẫu theo số ngày quá hạn:\n" +
                     "≤ 10 ngày: nhóm Thông báo · ≤ 30 ngày: nhóm Đề nghị · > 30 ngày: nhóm Cảnh báo\n" +
+                    "(lấy mẫu đầu tiên của nhóm; nhóm chưa có mẫu thì dòng để trống, gán mẫu sau)\n" +
                     "({lh} mặc định 0964.598.194)", fontSize = 12.sp, color = Color.Gray)
                 GroupTabs(templates)
+                if (templates.none { it.group == group })
+                    Text("Tab này chưa có mẫu. Bấm “Thêm mới” để tạo mẫu.", fontSize = 13.sp, color = Color.Gray,
+                        modifier = Modifier.padding(vertical = 12.dp))
             }
             items(templates.indices.filter { templates[it].group == group }) { i ->
                 val t = templates[i]

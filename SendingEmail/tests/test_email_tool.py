@@ -9,7 +9,11 @@ import app_gui_pro as app
 import email_templates as et
 import smtp_settings
 
-TPLS = et._defaults()
+_BODY = "Kinh gui {ten}, HD {hd} qua han {dpd} ngay, han {han}, toi thieu {min}, du no {dn}. LH {lh}."
+# Tool không còn mẫu có sẵn: test tự định nghĩa mẫu mẫu (như người dùng tự nhập)
+TPLS = [{"name": name, "subject": f"{name} {{hd}}", "text": _BODY, "html": False, "group": group}
+        for group, name in (("notice", "Thông báo khoản vay"), ("notice", "Cập nhật hợp đồng"),
+                            ("request", "Đề nghị thanh toán"), ("warning", "Cảnh báo quá hạn"))]
 
 
 def rows_with(*data, header=("Email", "Họ tên", "Mã hợp đồng", "Số tiền", "Số ngày quá hạn", "Nội dung", "Trạng thái")):
@@ -69,20 +73,52 @@ def test_template_for_days():
     assert et.template_for_days(None, TPLS) is None
 
 
-def test_email_library_has_15_grouped_templates_with_all_required_fields():
-    assert len(TPLS) == 15
-    assert et.GROUPS == {
-        "notice": "Thông báo",
-        "request": "Đề nghị",
-        "warning": "Cảnh báo",
-    }
-    assert {g: sum(t["group"] == g for t in TPLS) for g in et.GROUPS} == {
-        "notice": 5, "request": 5, "warning": 5,
-    }
-    required = ("ten", "hd", "dpd", "han", "min", "dn", "lh")
-    for template in TPLS:
-        assert template["subject"].strip()
-        assert all("{" + field + "}" in template["text"] for field in required)
+def test_template_for_days_picks_first_user_template_of_group_or_none():
+    custom = [{"name": "W", "subject": "s", "text": "x", "group": "warning"},
+              {"name": "N1", "subject": "s", "text": "x", "group": "notice"},
+              {"name": "N2", "subject": "s", "text": "x", "group": "notice"}]
+    assert et.template_for_days(3, custom)["name"] == "N1"
+    assert et.template_for_days(60, custom)["name"] == "W"
+    assert et.template_for_days(15, custom) is None          # không có mẫu nhóm Đề nghị
+    assert et.template_for_days(5, []) is None
+
+
+def test_no_builtin_templates():
+    assert et.DEFAULT_TEMPLATES == []
+    import email_notice_templates as ent
+    assert ent.DEFAULT_EMAIL_TEMPLATES == ()
+    assert et.GROUPS == {"notice": "Thông báo", "request": "Đề nghị", "warning": "Cảnh báo"}
+    assert not hasattr(et, "restore_builtins") and not hasattr(et, "deleted_builtins")
+
+
+def test_load_without_file_returns_empty(monkeypatch, tmp_path):
+    monkeypatch.setattr(et, "TEMPLATES_FILE", tmp_path / "none.json")
+    assert et.load() == []
+    (tmp_path / "bad.json").write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(et, "TEMPLATES_FILE", tmp_path / "bad.json")
+    assert et.load() == []
+
+
+def test_load_drops_old_builtin_entries_keeps_custom(monkeypatch, tmp_path):
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps([
+        {"builtin_id": "email-notice-1", "name": "Thông báo khoản vay", "subject": "s", "text": "x", "group": "notice"},
+        {"deleted_builtin": "email-notice-2"},
+        {"name": "Riêng", "subject": "s", "text": "x", "html": False, "group": "warning"},
+    ]), encoding="utf-8")
+    monkeypatch.setattr(et, "TEMPLATES_FILE", f)
+    loaded = et.load()
+    assert [t["name"] for t in loaded] == ["Riêng"] and loaded[0]["group"] == "warning"
+    et.save(loaded)
+    saved = json.loads(f.read_text(encoding="utf-8"))
+    assert saved == [{"name": "Riêng", "subject": "s", "text": "x", "html": False, "group": "warning"}]
+    assert not any("builtin_id" in t or "deleted_builtin" in t for t in saved)
+
+
+def test_parse_with_no_templates_leaves_rows_without_template():
+    data, _, auto = app.parse_excel_rows(rows_with(["a@b.co", "An", "H1", 100, 5, None, None]), [])
+    assert auto == 0 and data[0]["tpl"] is None
+    assert app.export_rows(data)[1][9] == ""
 
 
 def test_total_debt_mapping_and_missing_value_detection():
@@ -273,6 +309,7 @@ def test_gui_smoke_withdrawn(monkeypatch, tmp_path):
     """Dựng cửa sổ chính (ẩn ngay, không mainloop) để kiểm tra bảng / áp dụng mẫu / xuất Excel."""
     monkeypatch.setattr(smtp_settings, "load", lambda: {"user": "", "password": "", "from_name": ""})
     monkeypatch.setattr(et, "TEMPLATES_FILE", tmp_path / "t.json")
+    et.save([dict(t) for t in TPLS])   # mẫu do người dùng tự nhập
     shown = []
     for name in ("showinfo", "showwarning", "showerror"):
         monkeypatch.setattr(app.messagebox, name, lambda *a, n=name, **k: shown.append((n, a)))
@@ -286,9 +323,9 @@ def test_gui_smoke_withdrawn(monkeypatch, tmp_path):
         w.data_rows = make_rows(3)
         w.update_table()
         assert len(w.tree.get_children()) == 3
-        assert w.template_panel.group == "notice" and len(w.template_panel.bodies) == 5
+        assert w.template_panel.group == "notice" and len(w.template_panel.bodies) == 2
         w.template_panel.set_group("warning")
-        assert len(w.template_panel.bodies) == 5
+        assert len(w.template_panel.bodies) == 1
         assert all(t["group"] == "warning" for _, t in w.template_panel.bodies)
         w.template_panel.set_group("notice")
         w.tree.selection_set("0")
@@ -298,17 +335,15 @@ def test_gui_smoke_withdrawn(monkeypatch, tmp_path):
         w.apply_template(tpl)   # click 1 dòng rồi Áp dụng -> áp cho toàn bộ dòng (kể cả dòng bỏ tích)
         assert [r["tpl"]["name"] for r in w.data_rows] == ["Thông báo khoản vay"] * 3
         assert all(w.tree.set(str(i), "mau") == "Thông báo khoản vay" for i in range(3))
-        # Xóa được mẫu có sẵn (có nút Xóa), khôi phục lại được
+        # Xóa mẫu -> lưu lại; xóa hết vẫn chạy bình thường (không còn nút khôi phục mẫu có sẵn)
         panel = w.template_panel
-        n_before = len(panel.templates)
-        builtin = next(i for i, t in enumerate(panel.templates) if t.get("builtin_id") and t["group"] == "notice")
-        name = panel.templates[builtin]["name"]
-        panel.remove(builtin)
-        assert len(panel.templates) == n_before - 1 and name not in [t["name"] for t in et.load()]
-        assert panel.btn_restore.winfo_manager() == "pack"
-        panel.restore()
-        assert len(panel.templates) == n_before and name in [t["name"] for t in et.load()]
-        assert panel.btn_restore.winfo_manager() == ""
+        assert not hasattr(panel, "btn_restore") and not hasattr(panel, "restore")
+        while panel.templates:
+            panel.remove(0)
+        assert panel.templates == [] and panel.bodies == [] and et.load() == []
+        for key in et.GROUPS:
+            panel.set_group(key)
+            assert panel.bodies == []
         w.search_var.set("k2@")
         assert w.tree.get_children() == ("2",)
         # xuất Excel vào file đang bị khóa -> báo lỗi, không văng exception
@@ -324,14 +359,13 @@ def test_gui_smoke_withdrawn(monkeypatch, tmp_path):
 
 def test_thank_you_templates_removed(monkeypatch, tmp_path):
     """Mẫu cảm ơn đã thanh toán: không còn trong mẫu mặc định, và bị lọc khỏi file mẫu đã lưu."""
-    assert not any(t["name"] in et.REMOVED_TEMPLATES for t in et.DEFAULT_TEMPLATES)
     f = tmp_path / "t.json"
     f.write_text(json.dumps([{"name": n, "subject": "s", "text": "x"} for n in
                              ["Nhắc trước hạn", "Cảm ơn đã thanh toán", "VPB - Xác nhận đã thanh toán"]]),
                  encoding="utf-8")
     monkeypatch.setattr(et, "TEMPLATES_FILE", f)
     loaded = et.load()
-    assert len(loaded) == len(et.DEFAULT_TEMPLATES)
+    assert loaded == []
     assert not any(t["name"] in et.LEGACY_DEFAULT_NAMES for t in loaded)
 
 
@@ -386,17 +420,14 @@ def test_exported_file_reimports_with_stt():
     assert again[0]["stt"] == "5" and again[0]["email"] == "a@b.co" and again[0]["hoten"] == "A"
 
 
-def test_delete_builtin_template_persists(monkeypatch, tmp_path):
+def test_delete_custom_template_persists(monkeypatch, tmp_path):
     monkeypatch.setattr(et, "TEMPLATES_FILE", tmp_path / "t.json")
+    et.save([dict(t) for t in TPLS])
     tpls = et.load()
+    assert [t["name"] for t in tpls] == [t["name"] for t in TPLS]
     gone = tpls[0]
-    custom = {"name": "Riêng", "subject": "s", "text": "x", "html": False, "group": "notice"}
-    et.save([t for t in tpls if t is not gone] + [custom])
-    loaded = et.load()
-    assert gone["name"] not in [t["name"] for t in loaded] and "Riêng" in [t["name"] for t in loaded]
-    assert et.deleted_builtins(loaded) == [gone["builtin_id"]]
-    restored = et.restore_builtins(loaded)
-    assert len(restored) == len(et.DEFAULT_TEMPLATES) + 1 and et.deleted_builtins(restored) == []
+    et.save([t for t in tpls if t is not gone])
+    assert gone["name"] not in [t["name"] for t in et.load()] and len(et.load()) == len(TPLS) - 1
 
 
 @pytest.mark.parametrize("delay,send_cost", [(5, 0.0), (5, 1.7), (10, 3.2), (5, 6.0)])
@@ -438,3 +469,22 @@ def test_stop_during_countdown(smtp):
     app.EmailAppPro.process_sending(fa, rows, 5)
     assert [r["status"] for r in rows] == ["Thành công", "Chưa gửi", "Chưa gửi"]
     assert smtp["clock"][0] < 5
+
+
+def test_name_taken_blocks_retired_builtin_names(monkeypatch):
+    warned = []
+    monkeypatch.setattr(app.messagebox, "showwarning", lambda *a, **k: warned.append(a))
+    panel = SimpleNamespace(templates=[{"name": "Mẫu A"}])
+    assert app.TemplatePanel._name_taken(panel, "Quá hạn kéo dài")   # tên mẫu cũ: đọc lại sẽ bị bỏ
+    assert app.TemplatePanel._name_taken(panel, "Mẫu A")
+    assert not app.TemplatePanel._name_taken(panel, "Mẫu mới")
+    assert len(warned) == 2
+
+
+def test_load_drops_all_old_legacy_names(tmp_path, monkeypatch):
+    f = tmp_path / "email_templates.json"
+    monkeypatch.setattr(et, "TEMPLATES_FILE", f)
+    old = ["Quá hạn kéo dài", "VPB - Cảnh báo quá hạn", "Quá hạn 1-10 ngày", "Cảm ơn đã thanh toán"]
+    f.write_text(json.dumps([{"name": n, "subject": "s", "text": "t"} for n in old]
+                            + [{"name": "Của tôi", "subject": "s", "text": "t"}], ensure_ascii=False), encoding="utf-8")
+    assert [t["name"] for t in et.load()] == ["Của tôi"]

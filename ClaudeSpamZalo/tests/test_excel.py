@@ -52,16 +52,33 @@ def test_render_and_unresolved(xlsx):
     assert "hoten" in chips and "Địa chỉ" in chips and "STT" not in chips
 
 
+TPLS = [
+    {"name": "VPB TB", "text": "TB {hoten}", "group": "notice"},
+    {"name": "ĐN 1", "text": "Đề nghị {hoten}", "group": "request"},
+    {"name": "CB 1", "text": "Cảnh báo {hoten}", "group": "warning"},
+    {"name": "CB 2", "text": "Cảnh báo 2 {hoten}", "group": "warning"},
+]
+
+
 def test_auto_assign(xlsx):
     s = ContactStore()
     s.load(str(xlsx))
-    tpls = templates.load()
-    n = s.auto_assign(tpls)
-    # dòng 0 ghi tên mẫu "VPB TB" -> nội dung mẫu; dòng 1 trống -> theo tuổi nợ; dòng 2 chữ riêng giữ nguyên
+    n = s.auto_assign(TPLS)
+    # dòng 0 ghi tên mẫu "VPB TB" -> nội dung mẫu; dòng 1 trống -> mẫu đầu tiên đúng nhóm tuổi nợ;
+    # dòng 2 chữ riêng giữ nguyên
     assert n == 2
-    assert s.message(0) == next(t["text"] for t in tpls if t["name"] == "VPB TB")
-    assert s.message(1) != ""
+    assert s.message(0) == "TB {hoten}"
+    assert s.message(1) in {t["text"] for t in TPLS}
     assert s.message(2).startswith("Tin riêng")
+
+
+def test_auto_assign_without_templates(xlsx):
+    s = ContactStore()
+    s.load(str(xlsx))
+    assert templates.load() == []
+    assert s.auto_assign(templates.load()) == 0
+    assert s.message(0) == "VPB TB"   # không có mẫu trùng tên -> giữ chữ trong Excel
+    assert s.message(1) == ""          # không có mẫu -> để trống
 
 
 def test_status_save_reload(xlsx):
@@ -72,17 +89,48 @@ def test_status_save_reload(xlsx):
     s.set_status(2, cfg.STATUS_SENDING)
     s.set_message(1, "Mới {hoten}")
     assert s.save()
+    # Chỉ ghi Đã gửi / Chưa gửi; không ghi lý do lỗi, không ghi nội dung tin đã gán
+    raw = pd.read_excel(xlsx, dtype=str)
+    assert list(raw["Trạng thái"]) == [cfg.STATUS_OK, cfg.STATUS_PENDING, cfg.STATUS_PENDING]
+    assert "Thông báo" not in raw.columns
+    assert raw["Nội dung"].fillna("").tolist() == ["VPB TB", "", "Tin riêng {hoten} ở {Địa chỉ} {khongco}"]
     s2 = ContactStore()
     s2.load(str(xlsx))
     assert s2.status(0) == cfg.STATUS_OK
-    assert s2.status(1) == cfg.STATUS_PENDING
-    assert s2.status_text(1) == f"{cfg.STATUS_PENDING} ({cfg.STATUS_NOT_FOUND})"
-    # đang gửi dở lúc tắt tool -> Chưa gửi + lý do
-    assert s2.status(2) == cfg.STATUS_PENDING and "Bị dừng" in s2.status_text(2)
-    assert s2.message(1) == "Mới {hoten}"
-    headers = list(pd.read_excel(xlsx, dtype=str).columns)
-    assert "Họ tên" in headers and "Trạng thái" in headers and "Thông báo" in headers
+    assert s2.status(1) == cfg.STATUS_PENDING and s2.status(2) == cfg.STATUS_PENDING
+    assert s2.message(1) == ""   # nội dung đã gán không lưu vào file
+    headers = list(raw.columns)
+    assert "Họ tên" in headers and "Trạng thái" in headers
     assert "SĐT" in headers   # tiêu đề gốc giữ nguyên
+    assert s.message(1) == "Mới {hoten}"   # trong tool vẫn còn nội dung đã gán
+
+
+def test_save_clears_old_reason_for_rows_now_sent(tmp_path):
+    path = tmp_path / "ds3.xlsx"
+    pd.DataFrame({"SĐT": ["0912345678", "0912345679"], "Họ tên": ["A", "B"], "Mã hợp đồng": ["HD1", "HD2"],
+                  "Trạng thái": ["Chưa gửi", "Chưa gửi"], "Thông báo": ["Không tìm thấy", "Lỗi"]}
+                 ).to_excel(path, index=False)
+    s = ContactStore()
+    s.load(str(path))
+    s.set_status(0, cfg.STATUS_OK)
+    s.set_status(1, cfg.STATUS_NOT_FOUND)
+    assert s.save()
+    raw = pd.read_excel(path, dtype=str)
+    assert raw["Trạng thái"].tolist() == [cfg.STATUS_OK, cfg.STATUS_PENDING]
+    assert raw["Thông báo"].fillna("").tolist() == ["", "Lỗi"]   # dòng đã gửi: bỏ lý do cũ; dòng khác giữ gốc
+
+
+def test_save_drops_message_column_added_by_tool(tmp_path):
+    path = tmp_path / "ds2.xlsx"
+    pd.DataFrame({"SĐT": ["0912345678"], "Họ tên": ["A"], "Mã hợp đồng": ["HD1"]}).to_excel(path, index=False)
+    s = ContactStore()
+    s.load(str(path))
+    s.set_message(0, "Chào {hoten}")
+    s.set_status(0, cfg.STATUS_OK)
+    assert s.save()
+    raw = pd.read_excel(path, dtype=str)
+    assert list(raw.columns) == ["SĐT", "Họ tên", "Mã hợp đồng", "Trạng thái"]
+    assert raw.at[0, "Trạng thái"] == cfg.STATUS_OK
 
 
 def test_export_to_other_path_and_failure(xlsx, tmp_path):
@@ -123,7 +171,9 @@ def test_small_helpers():
     assert days_overdue("", "01/11/2026", today=date(2026, 11, 8)) == 7
     assert days_overdue("", "46000", today=date(1899, 12, 30)) == -46000
     assert days_overdue("", "") is None
-    tpls = templates.load()
-    assert template_for_days(-3, tpls)["group"] == "notice"
-    assert template_for_days(45, tpls)["group"] == "warning"
-    assert template_for_days(None, tpls) is None
+    assert template_for_days(-3, TPLS)["name"] == "VPB TB"
+    assert template_for_days(15, TPLS)["name"] == "ĐN 1"
+    assert template_for_days(45, TPLS)["name"] == "CB 1"   # mẫu đầu tiên của nhóm
+    assert template_for_days(None, TPLS) is None
+    assert template_for_days(45, TPLS[:2]) is None          # không có mẫu Cảnh báo -> None
+    assert template_for_days(5, []) is None

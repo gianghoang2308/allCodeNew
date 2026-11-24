@@ -12,7 +12,7 @@ class ImportTest {
     @Test
     fun importRealFile() {
         val path = System.getenv("SMS_TEST_XLSX") ?: return
-        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        AppState.templates.value = SAMPLE_TEMPLATES
         val table = File(path).inputStream().use { Xlsx.read(it) }
         val r = AppState.importTable(File(path).name, table)
         val out = StringBuilder("RESULT $r\nCHIPS ${AppState.chips.value}\n")
@@ -36,7 +36,7 @@ class ImportTest {
         assertEquals("Không tới máy", Status.label(Status.NOT_DELIVERED))
         assertEquals("Chưa xác nhận", Status.label(Status.UNCONFIRMED))
         assertEquals("Chưa gửi", Status.label(Status.WAITING))
-        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        AppState.templates.value = SAMPLE_TEMPLATES
         AppState.importTable("t.xlsx", listOf(
             listOf("Họ và tên", "Mã hợp đồng", "Số ngày quá hạn", "Số tiền thanh toán", "Số điện thoại", "Trạng thái"),
             listOf("A", "HD1", "5", "1000", "0901234567", "Đã gửi"),
@@ -58,7 +58,7 @@ class ImportTest {
 
     @Test
     fun exportColumnsMatchHeaders() {
-        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        AppState.templates.value = SAMPLE_TEMPLATES
         AppState.importTable("t.xlsx", listOf(
             listOf("Tên khách hàng", "Số hợp đồng", "Mã khách hàng", "Tổng tiền quá hạn", "Số ngày quá hạn",
                 "Số tiền thanh toán tối thiểu", "Số điện thoại", "Email", "Trạng thái"),
@@ -82,8 +82,9 @@ class ImportTest {
 
     @Test
     fun rules() {
-        assertEquals("warning", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES, Tpl.daysOverdue("45", ""))?.group)
-        assertEquals("notice", Tpl.autoTemplate(Tpl.DEFAULT_TEMPLATES, -2)?.group)
+        assertEquals("warning", Tpl.autoTemplate(SAMPLE_TEMPLATES, Tpl.daysOverdue("45", ""))?.group)
+        assertEquals("notice", Tpl.autoTemplate(SAMPLE_TEMPLATES, -2)?.group)
+        assertEquals(null, Tpl.autoTemplate(emptyList(), 45))
         assertEquals("2.000.000", Tpl.formatMoney("2000000"))
         assertEquals("500.000", Tpl.formatMoney("500.000"))
         assertEquals("Ha Manh Cuong Dang", Tpl.removeAccents("Hà Mạnh Cường Đặng"))
@@ -93,7 +94,7 @@ class ImportTest {
 
     @Test
     fun importSkipsRowsWithoutCustomerDataAndDefaultsMinimumAmount() {
-        AppState.templates.value = Tpl.DEFAULT_TEMPLATES
+        AppState.templates.value = SAMPLE_TEMPLATES
         AppState.importTable("t.xlsx", listOf(
             listOf("Họ và tên", "Mã hợp đồng", "Số điện thoại", "Số ngày quá hạn", "Số tiền thanh toán tối thiểu", "Nội dung", "Ghi chú"),
             listOf("", "", "", "", "", "", "Dòng ghi chú thừa"),
