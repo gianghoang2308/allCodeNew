@@ -42,6 +42,23 @@ def test_login_ok_and_me(client):
     assert me["username"] == "admin" and me["is_superadmin"] is True
 
 
+def test_login_rehashes_old_bcrypt_cost(client):
+    import bcrypt
+    from app import security
+    with SessionLocal() as db:
+        a = db.query(Admin).filter_by(username="admin").one()
+        a.password_hash = bcrypt.hashpw(ADMIN_PW.encode(), bcrypt.gensalt(12)).decode()
+        ver = a.token_version
+        db.commit()
+    old = login(client)
+    with SessionLocal() as db:
+        a = db.query(Admin).filter_by(username="admin").one()
+        assert a.password_hash.startswith(f"$2b${security.BCRYPT_ROUNDS:02d}$")
+        assert a.token_version == ver   # chi doi cost, khong dang xuat
+    assert client.get("/api/auth/me", headers=old).status_code == 200
+    login(client)   # mat khau cu van dung sau khi luu lai
+
+
 @pytest.mark.parametrize("username,password", [("admin", "wrong-pass1"), ("nobody", ADMIN_PW)])
 def test_login_wrong(client, username, password):
     r = client.post("/api/auth/login", json={"username": username, "password": password})

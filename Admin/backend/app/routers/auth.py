@@ -6,14 +6,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import config, mailer
-from ..database import get_db
+from ..database import IS_POSTGRES, get_db
 from ..models import Admin, AdminPasswordReset
 from ..ratelimit import (change_fail_limiter, client_ip, forgot_email_limiter, forgot_ip_limiter, login_fail_limiter,
                          reset_ip_limiter, too_many)
 from ..schemas import (AdminOut, ChangePasswordIn, ForgotPasswordIn, LoginIn, MessageOut, MyEmailIn, ResetPasswordIn,
                        ResetTokenIn, TokenOut)
 from ..security import (check_new_password, create_token, get_current_admin, hash_password, hash_reset_token,
-                        new_reset_token, set_password, verify_password)
+                        needs_rehash, new_reset_token, set_password, verify_password)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -44,6 +44,9 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     key = f"{client_ip(request)}|{body.username.lower()}"
     if login_fail_limiter.blocked(key):
         raise too_many("Đăng nhập sai quá nhiều lần", login_fail_limiter.retry_after(key))
+    if IS_POSTGRES:
+        # Chi 1 SELECT + 1 UPDATE, khong can BEGIN/COMMIT/ROLLBACK -> bot 2 vong goi DB (~260 ms/vong)
+        db.connection(execution_options={"isolation_level": "AUTOCOMMIT"})
     admin = db.scalar(select(Admin).where(Admin.username == body.username))
     # Luon chay bcrypt (ke ca khi sai ten dang nhap) de thoi gian phan hoi nhu nhau
     if not verify_password(body.password, admin.password_hash if admin else _DUMMY_HASH) or admin is None:
@@ -52,6 +55,9 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     if not admin.is_active:
         raise HTTPException(403, "Tài khoản đã bị khóa")
     login_fail_limiter.reset(key)
+    if needs_rehash(admin.password_hash):
+        # Doi cost bcrypt, khong doi mat khau -> giu token_version (khong dang xuat phien khac)
+        admin.password_hash = hash_password(body.password)
     admin.last_login_at = _now()
     db.commit()
     return TokenOut(access_token=create_token(admin), admin=AdminOut.model_validate(admin))

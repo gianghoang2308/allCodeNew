@@ -21,8 +21,21 @@ _bearer = HTTPBearer(auto_error=False)
 PASSWORD_RULE = "Mật khẩu phải dài 8–72 ký tự, gồm cả chữ và số"
 
 
+# CPU server hostless yeu (do 24/11/2026: bcrypt cost 12 ~2,2 s moi lan dang nhap) -> cost 10 (~4 lan nhanh hon).
+# Hash cu cost 12 van dung duoc; dang nhap dung se tu luu lai bang cost nay (needs_rehash).
+BCRYPT_ROUNDS = 10
+
+
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode()
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(BCRYPT_ROUNDS)).decode()
+
+
+def needs_rehash(hashed: str) -> bool:
+    """Hash bcrypt dang '$2b$12$...' -> True neu cost khac BCRYPT_ROUNDS."""
+    try:
+        return int(hashed.split("$")[2]) != BCRYPT_ROUNDS
+    except (IndexError, ValueError):
+        return False
 
 
 def verify_password(password: str, hashed: str) -> bool:
