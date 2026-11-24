@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, fmtDate } from '../api.js'
 import Modal from '../Modal.jsx'
+import { contactErrors, normalizePhone } from '../validate.js'
 import { cacheGet, cacheSet, useAutoLoad, useRefreshOnShow } from '../hooks.js'
 
 export default function Customers({ active = true, onShowKeys }) {
@@ -111,11 +112,20 @@ function UserModal({ user, onClose, onSaved }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  const [touched, setTouched] = useState({})
+  const errs = contactErrors(form)
 
   const submit = async (e) => {
     e.preventDefault()
+    if (errs.phone || errs.email) {
+      setTouched({ phone: true, email: true })
+      setError(errs.phone || errs.email)
+      return
+    }
+    setError('')
     setBusy(true)
-    const body = { full_name: form.full_name, email: form.email || null, phone: form.phone || null, note: form.note || null }
+    const body = { full_name: form.full_name, email: form.email.trim() || null, phone: normalizePhone(form.phone) || null,
+                   note: form.note || null }
     try {
       if (isNew) await api.post('/api/users', body)
       else await api.patch(`/api/users/${user.id}`, body)
@@ -131,8 +141,12 @@ function UserModal({ user, onClose, onSaved }) {
       <form onSubmit={submit}>
         <label>Tên khách hàng *<input required value={form.full_name} onChange={set('full_name')} /></label>
         <div className="grid2">
-          <label>Số điện thoại<input value={form.phone} onChange={set('phone')} /></label>
-          <label>Email<input type="email" value={form.email} onChange={set('email')} /></label>
+          <label>Số điện thoại<input value={form.phone} onChange={set('phone')} onBlur={() => setTouched({ ...touched, phone: true })}
+            className={touched.phone && errs.phone ? 'invalid' : ''} inputMode="tel" placeholder="0912 345 678" />
+            {touched.phone && errs.phone && <span className="field-error">{errs.phone}</span>}</label>
+          <label>Email<input type="email" value={form.email} onChange={set('email')} onBlur={() => setTouched({ ...touched, email: true })}
+            className={touched.email && errs.email ? 'invalid' : ''} placeholder="ten@gmail.com" />
+            {touched.email && errs.email && <span className="field-error">{errs.email}</span>}</label>
         </div>
         <label>Ghi chú<textarea rows={2} value={form.note} onChange={set('note')} /></label>
         {error && <div className="error">{error}</div>}

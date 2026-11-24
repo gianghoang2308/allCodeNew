@@ -209,7 +209,7 @@ def test_product_lists_consistent():
 
 # ---------------------------------------------------------------- licenses
 def _create(client, auth, **body):
-    body.setdefault("new_user", {"full_name": "Khach A", "email": "khach@a.vn", "phone": "0900"})
+    body.setdefault("new_user", {"full_name": "Khach A", "email": "khach@a.vn", "phone": "0912345678"})
     return client.post("/api/licenses", headers=auth, json=body)
 
 
@@ -412,8 +412,8 @@ def test_users_crud(client, auth):
     assert r.status_code == 201 and r.json()["full_name"] == "An" and r.json()["email"] == "an@x.vn"
     assert client.post("/api/users", headers=auth, json={"full_name": "B", "email": "bad"}).status_code == 422
     uid = r.json()["id"]
-    r = client.patch(f"/api/users/{uid}", headers=auth, json={"phone": "0911", "full_name": None})
-    assert r.json()["phone"] == "0911" and r.json()["full_name"] == "An"
+    r = client.patch(f"/api/users/{uid}", headers=auth, json={"phone": "0911222333", "full_name": None})
+    assert r.json()["phone"] == "0911222333" and r.json()["full_name"] == "An"
     assert len(client.get("/api/users?search=091", headers=auth).json()) == 1
 
 
@@ -486,3 +486,40 @@ def test_duration_label_renew_and_legacy(client, auth):
     assert duration_label(License(duration_days=None, created_at=now, expires_at=None)) == "Vĩnh viễn"
     # sửa tay chỉ lệch vài giờ (vd: chọn 00:00 cùng ngày) vẫn là "Tự đặt"
     assert duration_label(License(duration_days=30, created_at=now, expires_at=now + timedelta(days=30, hours=-5))) == "Tự đặt"
+
+
+# ---------------------------------------------------------------- validate SĐT / email khách hàng
+@pytest.mark.parametrize("raw,stored", [
+    ("0912345678", "0912345678"), ("0912 345 678", "0912345678"), ("0912.345.678", "0912345678"),
+    ("+84912345678", "0912345678"), ("84912345678", "0912345678"), ("", None), ("   ", None),
+])
+def test_customer_phone_normalized(client, auth, raw, stored):
+    r = client.post("/api/licenses", headers=auth,
+                    json={"product": "sms", "new_user": {"full_name": "K", "phone": raw}})
+    assert r.status_code == 201, r.text
+    assert r.json()[0]["user"]["phone"] == stored
+
+
+@pytest.mark.parametrize("phone", ["096", "0123456789", "09123456789", "abc", "0912-34567x", "+8412345678"])
+def test_customer_phone_invalid(client, auth, phone):
+    r = client.post("/api/licenses", headers=auth,
+                    json={"product": "sms", "new_user": {"full_name": "K", "phone": phone}})
+    assert r.status_code == 422
+    assert "Số điện thoại không hợp lệ" in r.text
+    assert client.post("/api/users", headers=auth, json={"full_name": "K", "phone": phone}).status_code == 422
+
+
+@pytest.mark.parametrize("email", ["abc", "a@b", "a@@b.vn", "a b@c.vn", "a@b.c", "@b.vn", "a@.vn"])
+def test_customer_email_invalid(client, auth, email):
+    r = client.post("/api/licenses", headers=auth,
+                    json={"product": "sms", "new_user": {"full_name": "K", "email": email}})
+    assert r.status_code == 422
+    assert "Email không hợp lệ" in r.text
+
+
+def test_customer_email_normalized_and_update(client, auth):
+    r = client.post("/api/users", headers=auth, json={"full_name": "K", "email": "  Ten.Ho+1@Gmail.COM ", "phone": ""})
+    assert r.status_code == 201 and r.json()["email"] == "ten.ho+1@gmail.com" and r.json()["phone"] is None
+    uid = r.json()["id"]
+    assert client.patch(f"/api/users/{uid}", headers=auth, json={"phone": "096"}).status_code == 422
+    assert client.patch(f"/api/users/{uid}", headers=auth, json={"phone": "0964 598 194"}).json()["phone"] == "0964598194"

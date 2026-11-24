@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -11,6 +12,45 @@ IpStr = Annotated[str | None, BeforeValidator(lambda v: None if v is None else s
 # Khop voi CHECK users_email_check trong DB (frontend gui null khi bo trong)
 Email = Annotated[str, BeforeValidator(lambda v: v.strip().lower() if isinstance(v, str) else v),
                   Field(max_length=255, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
+
+
+PHONE_ERROR = "Số điện thoại không hợp lệ: cần 10 số, bắt đầu bằng 03, 05, 07, 08 hoặc 09 (vd 0912 345 678)"
+EMAIL_ERROR = "Email không hợp lệ (vd ten@gmail.com)"
+_PHONE_SEPARATORS = re.compile(r"[\s.\-()]")
+_PHONE_RE = re.compile(r"0[35789]\d{8}")
+_EMAIL_RE = re.compile(r"[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}")
+
+
+def _customer_phone(v):
+    """SĐT di động VN: bỏ dấu cách . - ( ), đổi +84/84 -> 0, lưu dạng 0xxxxxxxxx. Trống -> None."""
+    if not isinstance(v, str):
+        return v
+    s = _PHONE_SEPARATORS.sub("", v)
+    if not s:
+        return None
+    if s.startswith("+84"):
+        s = "0" + s[3:]
+    elif s.startswith("84") and len(s) == 11:
+        s = "0" + s[2:]
+    if not _PHONE_RE.fullmatch(s):
+        raise ValueError(PHONE_ERROR)
+    return s
+
+
+def _customer_email(v):
+    if not isinstance(v, str):
+        return v
+    s = v.strip().lower()
+    if not s:
+        return None
+    if len(s) > 255 or not _EMAIL_RE.fullmatch(s):
+        raise ValueError(EMAIL_ERROR)
+    return s
+
+
+# SĐT / email của khách hàng (form Khách hàng và Tạo key cho khách mới)
+CustomerPhone = Annotated[str | None, BeforeValidator(_customer_phone)]
+CustomerEmail = Annotated[str | None, BeforeValidator(_customer_email)]
 
 
 Password = Annotated[str, Field(min_length=1, max_length=128)]
@@ -89,15 +129,15 @@ class MessageOut(BaseModel):
 # ---------- Khach hang ----------
 class UserCreate(BaseModel):
     full_name: str = Field(min_length=1, max_length=128)
-    email: Email | None = None
-    phone: str | None = Field(default=None, max_length=32)
+    email: CustomerEmail = None
+    phone: CustomerPhone = None
     note: str | None = None
 
 
 class UserUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=128)
-    email: Email | None = None
-    phone: str | None = Field(default=None, max_length=32)
+    email: CustomerEmail = None
+    phone: CustomerPhone = None
     note: str | None = None
     status: Literal["active", "blocked"] | None = None
 

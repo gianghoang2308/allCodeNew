@@ -171,3 +171,5 @@ label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 4
   .content { padding: 16px; }
   .grid2, .grid4 { grid-template-columns: 1fr; }
 }
+input.invalid { border-color: var(--danger); }
+.field-error { color: var(--danger); font-size: 12px; font-weight: 400; }

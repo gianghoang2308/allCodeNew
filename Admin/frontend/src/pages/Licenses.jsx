@@ -5,6 +5,7 @@ import {
   PRODUCT_LABEL, PRODUCTS, toLocalInput,
 } from '../api.js'
 import Modal from '../Modal.jsx'
+import { contactErrors, normalizePhone } from '../validate.js'
 
 function licenseState(l) {
   if (l.status === 'revoked') return ['revoked', 'Đã thu hồi']
@@ -323,7 +324,13 @@ function CreateModal({ defaultUser, product, onClose, onCreated }) {
   })
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
   const single = isSingleMachine(form.product)
+  const [touched, setTouched] = useState({})
+  const errs = mode === 'new' ? contactErrors(form) : {}
   const { submit, error, busy } = useSubmit(async () => {
+    if (errs.phone || errs.email) {
+      setTouched({ phone: true, email: true })
+      throw new Error(errs.phone || errs.email)
+    }
     const body = {
       product: form.product,
       plan: single ? null : form.plan,
@@ -332,7 +339,7 @@ function CreateModal({ defaultUser, product, onClose, onCreated }) {
       note: form.note || null,
     }
     if (mode === 'existing') body.user_id = Number(form.user_id)
-    else body.new_user = { full_name: form.full_name, email: form.email || null, phone: form.phone || null }
+    else body.new_user = { full_name: form.full_name, email: form.email.trim() || null, phone: normalizePhone(form.phone) || null }
     onCreated(await api.post('/api/licenses', body))
   })
 
@@ -349,8 +356,12 @@ function CreateModal({ defaultUser, product, onClose, onCreated }) {
           <>
             <label>Tên khách hàng *<input required value={form.full_name} onChange={set('full_name')} /></label>
             <div className="grid2">
-              <label>Số điện thoại<input value={form.phone} onChange={set('phone')} /></label>
-              <label>Email<input type="email" value={form.email} onChange={set('email')} /></label>
+              <label>Số điện thoại<input value={form.phone} onChange={set('phone')} onBlur={() => setTouched({ ...touched, phone: true })}
+                className={touched.phone && errs.phone ? 'invalid' : ''} inputMode="tel" placeholder="0912 345 678" />
+                {touched.phone && errs.phone && <span className="field-error">{errs.phone}</span>}</label>
+              <label>Email<input type="email" value={form.email} onChange={set('email')} onBlur={() => setTouched({ ...touched, email: true })}
+                className={touched.email && errs.email ? 'invalid' : ''} placeholder="ten@gmail.com" />
+                {touched.email && errs.email && <span className="field-error">{errs.email}</span>}</label>
             </div>
           </>
         )}

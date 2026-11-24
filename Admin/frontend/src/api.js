@@ -23,7 +23,8 @@ async function errorMessage(res) {
     try {
       const data = await res.json()
       if (typeof data.detail === 'string') return data.detail
-      if (Array.isArray(data.detail)) return data.detail.map((d) => `${d.loc?.slice(-1)[0]}: ${d.msg}`).join(', ')
+      // Loi tu validator cua backend ("Value error, <thong bao tieng Viet>") -> chi hien thong bao
+      if (Array.isArray(data.detail)) return data.detail.map((d) => d.msg?.startsWith('Value error, ') ? d.msg.slice(13) : `${d.loc?.slice(-1)[0]}: ${d.msg}`).join(', ')
     } catch { /* body khong phai JSON hop le */ }
   }
   return statusMessage(res.status)
