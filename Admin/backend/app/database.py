@@ -31,6 +31,12 @@ engine = create_engine(
     config.DATABASE_URL,
     connect_args=_connect_args(),
     pool_recycle=1800,
+    # Supabase Session pooler cho TOI DA 15 client cho ca project (loi EMAXCONNSESSION khi vuot). Mac dinh 5+10 overflow
+    # co the chiem het 15; ket noi overflow lai mo moi (~1 s vi server o xa) roi dong ngay.
+    # -> giu co dinh 6 ket noi, khong overflow: request du thi xep hang cho ket noi ranh (nhanh hon mo moi).
+    # Luc deploy container cu + moi chay chong nhau toi da 12 < 15, con cho cho dashboard/script.
+    pool_size=6,
+    max_overflow=0,
 )
 IS_POSTGRES = engine.dialect.name == "postgresql"
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
