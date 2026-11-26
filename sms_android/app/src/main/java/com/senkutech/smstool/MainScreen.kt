@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -534,6 +535,8 @@ fun MessageDialog(
         title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 18.sp) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Lỗi lưu hiện ngay đầu hộp thoại (để cuối thì bị bàn phím/cuộn che, tưởng bấm Lưu không ăn)
+                if (warn.isNotEmpty()) Text(warn, color = RED, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 if (initialName != null) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Tên mẫu") }, singleLine = true,
                         modifier = Modifier.fillMaxWidth())
@@ -549,13 +552,14 @@ fun MessageDialog(
                     }
                 }
                 if (!readOnly) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Một hàng chip, vuốt ngang để xem hết -> không chiếm chỗ ô nội dung
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         chips.forEach { (key, label) -> AssistChip(onClick = { insert("{$key}") }, label = { Text("+ $label", fontSize = 12.sp) }) }
                     }
-                    Text(Tpl.PLACEHOLDER_HINT, fontSize = 11.sp, color = Color.Gray)
+                    Text("← vuốt ngang để xem thêm trường · " + Tpl.PLACEHOLDER_HINT, fontSize = 11.sp, color = Color.Gray)
                 }
                 OutlinedTextField(value = tf, onValueChange = { tf = it }, readOnly = readOnly, label = { Text("Nội dung") },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp))
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(Tpl.smsInfoText(preview), fontSize = 12.sp, modifier = Modifier.weight(1f),
                         color = if (Tpl.overOneSms(preview)) AMBER else Color.Gray)
@@ -566,14 +570,15 @@ fun MessageDialog(
                 Text(if (customer == null) "Xem trước (dữ liệu mẫu):" else "Xem trước:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Text(preview, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().background(Color(0xFFF1F5F9), RoundedCornerShape(6.dp)).padding(8.dp))
                 if (readOnly) Text("Đang gửi tin - chỉ xem, không sửa được", color = AMBER, fontSize = 12.sp)
-                if (warn.isNotEmpty()) Text(warn, color = RED, fontSize = 12.sp)
             }
         },
         confirmButton = {
             if (!readOnly) TextButton(onClick = {
                 val text = tf.text.trim()
-                if (text.isEmpty() || (initialName != null && name.isBlank())) { warn = "Chưa nhập đủ nội dung"; return@TextButton }
-                if (!onSave(name.trim(), text, picked)) warn = "Tên mẫu đã tồn tại hoặc trùng tên mẫu cũ đã bỏ, hãy đặt tên khác"
+                if (text.isEmpty()) { warn = "Chưa nhập nội dung tin nhắn"; return@TextButton }
+                // Không gõ tên mẫu -> tự đặt tên, không bắt người dùng nhập
+                val finalName = if (initialName != null && name.isBlank()) AppState.autoTemplateName() else name.trim()
+                if (!onSave(finalName, text, picked)) warn = "Tên mẫu \"$finalName\" đã có hoặc trùng tên mẫu cũ đã bỏ, hãy đặt tên khác"
             }) { Text("Lưu") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(if (readOnly) "Đóng" else "Hủy") } },

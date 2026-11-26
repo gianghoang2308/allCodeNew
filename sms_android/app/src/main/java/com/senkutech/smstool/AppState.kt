@@ -317,6 +317,15 @@ object AppState {
     }
 
     /** Thêm mẫu (index = null) hoặc sửa thẳng mẫu thứ index. false nếu trùng tên với mẫu khác (không lưu). */
+    /** Tên tự đặt khi người dùng để trống ô Tên mẫu: "<tab> 1", "<tab> 2"... không trùng mẫu nào. */
+    fun autoTemplateName(): String {
+        val base = Tpl.GROUPS[currentGroup.value] ?: "Mẫu"
+        val used = templates.value.map { Tpl.norm(it.name) }.toSet()
+        var n = 1
+        while (Tpl.norm("$base $n") in used || Tpl.isRetiredBuiltin("$base $n")) n++
+        return "$base $n"
+    }
+
     fun putTemplate(index: Int?, t: Template): Boolean {
         val list = templates.value.toMutableList()
         val i = index?.takeIf { it in list.indices }
