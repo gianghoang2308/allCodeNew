@@ -278,6 +278,9 @@ def test_describe_and_normalize():
     assert licensing.normalize_key("abcd efgh-ijkl_mnop") == KEY
     text = licensing.describe(dict(GOOD, customer_name="A"))
     assert text.startswith("A · Gói BẠC") and "15 tài khoản" in text and "1/3 máy" in text
+    trial = licensing.describe(dict(GOOD, plan="trial", max_accounts=1))
+    assert trial.startswith("Gói DÙNG THỬ") and "tối đa 1 tài khoản" in trial
+    assert licensing.describe(dict(GOOD, plan="month6", max_accounts=15)).startswith("Gói 6 THÁNG")
 
 
 def test_machine_id_ignores_mac_and_hostname(monkeypatch):

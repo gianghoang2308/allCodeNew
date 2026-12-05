@@ -268,7 +268,8 @@ class AccountTab(ctk.CTkFrame):
 
         ctk.CTkLabel(f, text="Khoảng cách (giây):").pack(side="left", padx=(20, 5))
         self.delay_var = ctk.StringVar(value=str(cfg.DEFAULT_DELAY))
-        ctk.CTkEntry(f, width=60, textvariable=self.delay_var).pack(side="left")
+        self.entry_delay = ctk.CTkEntry(f, width=60, textvariable=self.delay_var)   # khóa khi đang gửi
+        self.entry_delay.pack(side="left")
         # Đếm ngược số giây còn phải chờ trước tin kế tiếp: "⏱ còn 12s"
         self.lbl_countdown = ctk.CTkLabel(f, text="", width=110, text_color=COLOR_BUSY,
                                           font=ctk.CTkFont(size=14, weight="bold"))
@@ -683,7 +684,8 @@ class AccountTab(ctk.CTkFrame):
         summary = None
         try:
             ok, fail = self.sender.run(selected, delay, skip_done=False)
-            summary = f"Hoàn thành: {ok} thành công, {fail} thất bại"
+            head = "Đã dừng" if self.sender.stopped else "Hoàn thành"
+            summary = f"{head}: {ok} thành công, {fail} thất bại"
             self.after(0, self._status, summary, COLOR_OK if fail == 0 else COLOR_WARN)
         except LoginCancelled:
             self.after(0, self._status, "Đã dừng (chưa gửi tin nào)", "gray")
@@ -698,8 +700,10 @@ class AccountTab(ctk.CTkFrame):
 
     def stop_sending(self):
         if self.sender:
-            self.sender.stop()
-        elif self.logging_in:
+            self.sender.stop()   # tin đang gửi dở được gửi xong và báo thành công / lỗi rồi mới dừng hẳn
+            self._status("Đang dừng... (chờ tin đang gửi xong và có kết quả)", COLOR_WARN)
+            return
+        if self.logging_in:
             self._login_cancel.set()   # hủy lúc đang chờ tới lượt mở QR hoặc đang chờ quét QR
         self._status("Đang dừng...", COLOR_WARN)
 
@@ -745,6 +749,7 @@ class AccountTab(ctk.CTkFrame):
         self.btn_login.configure(state=state)
         self.btn_logout.configure(state=state)   # trình duyệt đang mở thì profile bị khóa, không xóa được
         self.entry_max.configure(state=state)    # giới hạn tin/giờ cố định trong suốt lượt gửi
+        self.entry_delay.configure(state=state)  # số giây chờ cố định trong lượt gửi; dừng hẳn mới chỉnh lại được
         if not running:
             self._show_check_column()   # gửi xong: cuộn về đầu bảng để thấy cột ☑
         # Nút Dừng: dừng gửi, hoặc hủy đăng nhập

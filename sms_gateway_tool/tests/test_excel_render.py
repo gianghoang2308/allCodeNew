@@ -115,7 +115,7 @@ def make_row(name="Nguyễn Thị Thanh Hương", message=None, **fields):
             "status": "Chưa gửi", "detail": ""}
 
 
-def test_render_blocks_messages_over_one_sms():
+def test_render_allows_messages_over_one_sms():
     name = "Nguyễn Thị Thanh Hương Lan Anh Phương Thảo Bảo Ngọc"   # tên rất dài
     r = make_row(name=name, message=LONG_TEXT, han="20/11/2026", tongduno="10.000.000")
     full = st.remove_accents(st.fill(r["message"], lambda n: main.row_value(r, n)))
@@ -124,7 +124,7 @@ def test_render_blocks_messages_over_one_sms():
     assert "Bao Ngoc" in text
     assert st.sms_info(text)[1] > 1
     main.update_row_check(r)
-    assert "Vượt giới hạn 1 SMS" in r["error"]
+    assert r["error"] == ""   # tin dài vẫn gửi được (máy tự ghép nhiều SMS)
     assert text == full
 
 

@@ -21,6 +21,7 @@ def win(qapp, monkeypatch, tmp_path):
     monkeypatch.setattr(st, "TEMPLATES_FILE", tmp_path / "sms_templates.json")
     st.TEMPLATES_FILE.write_text(json.dumps(SAMPLE_TEMPLATES), encoding="utf-8")
     monkeypatch.setattr(main, "DB_PATH", tmp_path / "h.sqlite3")
+    monkeypatch.setattr(main, "SEND_SETTINGS_FILE", tmp_path / "send_settings.json")
     monkeypatch.setattr(gw, "load_settings", lambda: {"server": "", "username": "", "password": "",
                                                       "device_id": "", "device_name": ""})
     calls = {"warning": [], "information": [], "question": []}
@@ -129,7 +130,11 @@ def test_send_button_requires_valid_selected_sms(win):
     main.update_row_check(row)
     win.render_table()
     assert win.send_btn.isEnabled()
-    row["message"] = "x" * 161
+    row["message"] = "x" * 161   # tin dài (2 SMS) vẫn được gửi
+    main.update_row_check(row)
+    win.render_table()
+    assert win.send_btn.isEnabled()
+    row["phone"] = ""   # thiếu SĐT -> chặn gửi
     main.update_row_check(row)
     win.render_table()
     assert not win.send_btn.isEnabled()
@@ -166,14 +171,15 @@ def test_on_sms_result_unticks_delivered_rows(win):
     assert win.progress.value() == 3 and win.rows[2]["selected"] is False
 
 
-def test_sms_text_dialog_blocks_multiple_segments(win):
+def test_sms_text_dialog_allows_multiple_segments(win):
     on_save_calls = []
     d = main.SmsTextDialog(win, "t", "", "", lambda n, t: on_save_calls.append((n, t)),
                            resolve=st.sample_value, chips=st.DEFAULT_CHIPS, preview_label="p", name="X")
-    d.txt.setPlainText("{hoten} " + "x" * 150)
-    assert "2 SMS" in d.counter.text() and "vượt giới hạn 1 SMS" in d.counter.text()
+    long_text = "{hoten} " + "x" * 150
+    d.txt.setPlainText(long_text)
+    assert "2 SMS" in d.counter.text() and "tin dài" in d.counter.text()
     d._save()
-    assert not on_save_calls
+    assert on_save_calls == [("X", long_text)]
     d.txt.setPlainText("Chao {hoten}")
     assert "Hợp lệ" in d.counter.text() and "GSM-7" in d.counter.text()
 
@@ -233,3 +239,43 @@ def test_name_taken_blocks_retired_builtin_names(win, monkeypatch):
     assert panel._name_taken(retired)   # tên mẫu cũ: đọc lại sẽ bị bỏ -> không cho đặt
     assert not panel._name_taken("Tên chưa ai dùng 123")
     assert len(warned) == 1
+
+
+def test_delay_defaults_to_5_locked_until_fully_stopped(win):
+    assert win.delay.value() == 5 and win.delay.isEnabled()
+    win.delay.setEnabled(False)   # như lúc đang gửi
+    class W:
+        is_running = True
+        rows = []
+    win.worker = W()
+    win.stop_sending()
+    # bấm Dừng: chưa mở khóa, phải chờ tin đang gửi có kết quả
+    assert win.worker.is_running is False and not win.delay.isEnabled()
+    win.on_sms_finished()
+    assert win.delay.isEnabled()
+    win.worker = None
+
+
+def test_delay_is_remembered(win):
+    win.delay.setValue(42)
+    assert main.load_delay() == 42
+    main.SEND_SETTINGS_FILE.write_text('{"delay": 9999}', encoding="utf-8")
+    assert main.load_delay() == main.MAX_DELAY
+    main.SEND_SETTINGS_FILE.write_text("hỏng", encoding="utf-8")
+    assert main.load_delay() == main.DEFAULT_DELAY
+
+
+def test_countdown_text(win):
+    class W:
+        is_running = True
+    win.worker = W()
+    win.progress.setMaximum(10)
+    win.progress.setValue(3)
+    win.on_countdown(4)
+    assert win.status_label.text() == "Đang gửi... 3/10 · tin tiếp theo sau 4 giây"
+    win.on_countdown(0)
+    assert "tin tiếp theo" not in win.status_label.text()
+    win.worker.is_running = False
+    win.on_stopping(2)
+    assert "chờ điện thoại báo kết quả 2 tin" in win.status_label.text()
+    win.worker = None

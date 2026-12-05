@@ -97,6 +97,7 @@ object AppState {
     val noAccent = MutableStateFlow(true)
     val sending = MutableStateFlow(false)
     val progress = MutableStateFlow(0 to 0)            // (đã xử lý, tổng)
+    val nextInSec = MutableStateFlow(0)                // đếm ngược tới tin kế tiếp (giây); 0 = không chờ
     val finishedSummary = MutableStateFlow<String?>(null)
 
     private val prefs by lazy { ctx.getSharedPreferences("settings", Context.MODE_PRIVATE) }
@@ -167,7 +168,7 @@ object AppState {
     }
 
     var delaySeconds: Int
-        get() = prefs.getInt("delay", 30)
+        get() = prefs.getInt("delay", 5)
         set(v) = prefs.edit().putInt("delay", v).apply()
 
     /** Subscription id của SIM dùng để gửi; -1 = SIM mặc định. */
@@ -316,16 +317,16 @@ object AppState {
         emptyList()
     }
 
-    /** Thêm mẫu (index = null) hoặc sửa thẳng mẫu thứ index. false nếu trùng tên với mẫu khác (không lưu). */
-    /** Tên tự đặt khi người dùng để trống ô Tên mẫu: "<tab> 1", "<tab> 2"... không trùng mẫu nào. */
-    fun autoTemplateName(): String {
-        val base = Tpl.GROUPS[currentGroup.value] ?: "Mẫu"
+    /** Tên tự đặt khi để trống ô Tên mẫu mới: "<nhóm> 1", "<nhóm> 2"... không trùng mẫu nào. */
+    fun autoTemplateName(group: String): String {
+        val base = Tpl.GROUPS[group] ?: "Mẫu"
         val used = templates.value.map { Tpl.norm(it.name) }.toSet()
         var n = 1
         while (Tpl.norm("$base $n") in used || Tpl.isRetiredBuiltin("$base $n")) n++
         return "$base $n"
     }
 
+    /** Thêm mẫu (index = null) hoặc sửa thẳng mẫu thứ index. false nếu trùng tên với mẫu khác (không lưu). */
     fun putTemplate(index: Int?, t: Template): Boolean {
         val list = templates.value.toMutableList()
         val i = index?.takeIf { it in list.indices }

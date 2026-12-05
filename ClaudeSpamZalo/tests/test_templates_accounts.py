@@ -151,3 +151,18 @@ def test_apply_and_delete_profile():
     assert accounts.avatar_path(acc).read_bytes() == b"\xff\xd8"
     accounts.delete_profile(acc)
     assert not accounts.has_profile(acc) and "zalo_name" not in acc and "uid" not in acc
+
+
+def test_placeholder_name_keeps_real_name():
+    acc = accounts.new_account("C")
+    accounts.apply_profile(acc, {"zalo_name": "Nguyễn Văn C", "uid": "123456"})
+    # Lần sau không đọc được tên thật -> giữ tên cũ
+    accounts.apply_profile(acc, {"zalo_name": "Zalo 123456", "uid": "123456", "name_known": False})
+    assert acc["zalo_name"] == "Nguyễn Văn C"
+    # Tài khoản khác (uid khác) -> dùng tên tạm, không giữ tên của người cũ
+    accounts.apply_profile(acc, {"zalo_name": "Zalo 999999", "uid": "999999", "name_known": False})
+    assert acc["zalo_name"] == "Zalo 999999"
+    # Chưa có tên -> tên tạm vẫn được ghi để biết là đã đăng nhập
+    acc2 = accounts.new_account("D")
+    accounts.apply_profile(acc2, {"zalo_name": "Zalo (không rõ tên)", "uid": "", "name_known": False})
+    assert acc2["zalo_name"] == "Zalo (không rõ tên)"

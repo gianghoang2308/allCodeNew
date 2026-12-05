@@ -53,6 +53,11 @@ def fmt_date(iso: str | None) -> str:
     return datetime.fromisoformat(iso).strftime("%d/%m/%Y %H:%M") if iso else ""
 
 
+def is_trial(info: dict) -> bool:
+    """Key dùng thử (admin tạo với thời hạn 1 ngày)."""
+    return info.get("duration_days") == 1
+
+
 def days_left(info: dict) -> int | None:
     """Số ngày còn lại (làm tròn lên); None = vĩnh viễn."""
     if not info.get("expires_at"):
@@ -248,6 +253,8 @@ class LicenseClient:
         key = info.get("license_key", "")
         left = days_left(info)
         expiry = "vĩnh viễn" if left is None else f"hạn đến {fmt_date(info['expires_at'])} (còn {left} ngày)"
+        if is_trial(info):
+            expiry = "dùng thử 1 ngày, " + expiry
         text = f"🔑 Key {key} đang dùng trên máy này · {expiry}"
         if info.get("customer_name"):
             text += f" · {info['customer_name']}"
@@ -261,7 +268,8 @@ class LicenseClient:
             expiry = "hết hạn " + datetime.fromisoformat(info["expires_at"]).strftime("%d/%m/%Y %H:%M")
         else:
             expiry = "vĩnh viễn"
-        text = f"Bản quyền {PRODUCT_LABELS[self.product]} — 1 máy — {expiry}"
+        kind = "Dùng thử" if is_trial(info) else "Bản quyền"
+        text = f"{kind} {PRODUCT_LABELS[self.product]} — 1 máy — {expiry}"
         if info.get("offline"):
             text += " (ngoại tuyến)"
         if info.get("customer_name"):

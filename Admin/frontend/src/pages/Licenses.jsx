@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { cacheGet, cacheSet, useAutoLoad, useRefreshOnShow } from '../hooks.js'
 import {
-  api, copy, daysLeft, DURATIONS, EVENT_LABEL, fmtDate, fromLocalInput, isSingleMachine, PLAN_LABEL, PLANS,
+  api, copy, daysLeft, DURATIONS, EVENT_LABEL, fmtDate, fromLocalInput, isSingleMachine, LEGACY_PLANS, PLAN_LABEL, PLANS,
   PRODUCT_LABEL, PRODUCTS, toLocalInput,
 } from '../api.js'
 import Modal from '../Modal.jsx'
@@ -147,7 +147,7 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
           <Stat label="Thu hồi" value={stats.revoked} tone="red" />
           <Stat label="Máy đang dùng" value={stats.devices} />
           {product === 'zalo' && (
-            <Stat label="Basic / Đồng / Bạc / Vàng" value={PLANS.map(([p]) => stats.by_plan[p] ?? 0).join(' / ')} />
+            <Stat label="Thử / 1T / 3T / 6T / 1N / VV" value={PLANS.map(([p]) => stats.by_plan[p] ?? 0).join(' / ')} />
           )}
         </div>
       )}
@@ -161,7 +161,7 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
         {product === 'zalo' && (
           <select value={filters.plan} onChange={(e) => setFilters({ ...filters, plan: e.target.value })}>
             <option value="">Tất cả gói</option>
-            {PLANS.map(([v]) => <option key={v} value={v}>{PLAN_LABEL[v]}</option>)}
+            {[...PLANS, ...LEGACY_PLANS].map(([v]) => <option key={v} value={v}>{PLAN_LABEL[v]}</option>)}
           </select>
         )}
         <select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
@@ -319,11 +319,15 @@ function expiryPreview(days, from = new Date()) {
 function CreateModal({ defaultUser, product, onClose, onCreated }) {
   const [mode, setMode] = useState(defaultUser ? 'existing' : 'new')
   const [form, setForm] = useState({
-    product, plan: 'basic', quantity: 1, duration_days: '30', user_id: defaultUser?.id || '',
+    product, plan: 'month1', max_accounts: '', quantity: 1, duration_days: '30', user_id: defaultUser?.id || '',
     full_name: '', email: '', phone: '', note: '',
   })
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
   const single = isSingleMachine(form.product)
+  // Key Zalo: thoi han di theo goi; key SMS/Email: chon thoi han (co dung thu 1 ngay)
+  const zaloPlan = PLANS.find(([v]) => v === form.plan)
+  const days = single ? form.duration_days : zaloPlan[2]
+  const custom = !single && zaloPlan[3] === null
   const [touched, setTouched] = useState({})
   const errs = mode === 'new' ? contactErrors(form) : {}
   const { submit, error, busy } = useSubmit(async () => {
@@ -335,7 +339,8 @@ function CreateModal({ defaultUser, product, onClose, onCreated }) {
       product: form.product,
       plan: single ? null : form.plan,
       quantity: Number(form.quantity),
-      duration_days: form.duration_days ? Number(form.duration_days) : null,
+      duration_days: days ? Number(days) : null,
+      max_accounts: custom ? Number(form.max_accounts) : null,
       note: form.note || null,
     }
     if (mode === 'existing') body.user_id = Number(form.user_id)
@@ -372,18 +377,25 @@ function CreateModal({ defaultUser, product, onClose, onCreated }) {
             </select>
           </label>
         )}
-        <div className="grid2">
-          <label>Thời hạn
-            <select value={form.duration_days} onChange={set('duration_days')}>
-              {DURATIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
+        {custom && (
+          <label>Số tài khoản Zalo tối đa *
+            <input type="number" required min={1} max={1000} value={form.max_accounts} onChange={set('max_accounts')} />
           </label>
+        )}
+        <div className="grid2">
+          {single ? (
+            <label>Thời hạn
+              <select value={form.duration_days} onChange={set('duration_days')}>
+                {DURATIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </label>
+          ) : <div />}
           <label>Số lượng key
             <input type="number" min={1} max={100} value={form.quantity} onChange={set('quantity')} />
           </label>
         </div>
         <div className="hint">
-          Hết hạn: <b>{expiryPreview(form.duration_days)}</b> (tính từ lúc tạo key) ·{' '}
+          Hết hạn: <b>{expiryPreview(days)}</b> (tính từ lúc tạo key) ·{' '}
           {single
             ? <><b>chỉ 1 máy</b> — gắn cố định vào máy kích hoạt đầu tiên, sang máy khác phải mua key mới</>
             : 'tối đa 3 máy / key'}
@@ -419,6 +431,7 @@ function EditModal({ license, onClose, onSaved }) {
   const initialExpiry = toLocalInput(license.expires_at)
   const [form, setForm] = useState({
     plan: license.plan,
+    max_accounts: String(license.max_accounts),
     user_id: String(license.user.id),
     note: license.note || '',
     expires_at: initialExpiry,
@@ -429,6 +442,7 @@ function EditModal({ license, onClose, onSaved }) {
   const { submit, error, busy } = useSubmit(async () => {
     await api.patch(`/api/licenses/${license.id}`, {
       plan: single ? null : form.plan,
+      max_accounts: !single && form.plan === 'lifetime' ? Number(form.max_accounts) : null,
       user_id: Number(form.user_id),
       note: form.note,
       // Chi gui han moi khi admin thuc su doi (o nhap chi co den phut -> gui lai se cat mat giay
@@ -447,8 +461,18 @@ function EditModal({ license, onClose, onSaved }) {
           <label>Gói
             <select value={form.plan} onChange={set('plan')}>
               {PLANS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              {/* key goi cu: giu duoc goi dang dung, khong doi sang goi cu khac */}
+              {LEGACY_PLANS.filter(([v]) => v === license.plan).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </label>
+        )}
+        {!single && form.plan === 'lifetime' && (
+          <label>Số tài khoản Zalo tối đa *
+            <input type="number" required min={1} max={1000} value={form.max_accounts} onChange={set('max_accounts')} />
+          </label>
+        )}
+        {!single && form.plan !== license.plan && (
+          <div className="hint">Đổi gói chỉ đổi số tài khoản Zalo. Hạn dùng giữ nguyên — sửa ở ô "Hết hạn" bên dưới nếu cần.</div>
         )}
         <label>Hết hạn
           <input type="datetime-local" value={form.expires_at} disabled={form.permanent} required={!form.permanent}
@@ -482,7 +506,7 @@ function RenewModal({ license, onClose, onSaved }) {
         <div className="hint">Hạn hiện tại: <b>{fmtDate(license.expires_at)}</b></div>
         <label>Thêm
           <select value={days} onChange={(e) => setDays(e.target.value)}>
-            {DURATIONS.filter(([v]) => v).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            {DURATIONS.filter(([v]) => v).map(([v, l]) => <option key={v} value={v}>{v === '1' ? '1 ngày' : l}</option>)}
           </select>
         </label>
         <div className="hint">Hạn mới: <b>{expiryPreview(days, base)}</b></div>

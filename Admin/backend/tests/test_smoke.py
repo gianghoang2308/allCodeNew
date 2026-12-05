@@ -228,6 +228,38 @@ def test_create_zalo(client, auth):
         assert k["created_by_username"] == "admin"
 
 
+@pytest.mark.parametrize("plan,days,accounts", [
+    ("trial", 1, 1), ("month1", 30, 3), ("month3", 90, 5), ("month6", 180, 15), ("year1", 365, 20),
+])
+def test_create_zalo_duration_plans(client, auth, plan, days, accounts):
+    # thoi han di theo goi, bo qua duration_days admin gui len
+    r = _create(client, auth, product="zalo", plan=plan, duration_days=365 if days != 365 else 30)
+    assert r.status_code == 201, r.text
+    k = r.json()[0]
+    assert (k["plan"], k["max_accounts"], k["duration_days"]) == (plan, accounts, days)
+    assert k["duration_label"] == f"{days} ngày"
+
+
+def test_create_zalo_lifetime_custom_accounts(client, auth):
+    assert _create(client, auth, product="zalo", plan="lifetime").status_code == 400   # thieu so tai khoan
+    assert _create(client, auth, product="zalo", plan="lifetime", max_accounts=0).status_code == 422
+    k = _create(client, auth, product="zalo", plan="lifetime", max_accounts=42, duration_days=30).json()[0]
+    assert (k["plan"], k["max_accounts"], k["expires_at"], k["duration_label"]) == ("lifetime", 42, None, "Vĩnh viễn")
+    url = f"/api/licenses/{k['id']}"
+    assert client.patch(url, headers=auth, json={"max_accounts": 50}).json()["max_accounts"] == 50
+    # doi sang goi co dinh -> so tai khoan theo goi; khong phai lifetime thi bo qua max_accounts
+    r = client.patch(url, headers=auth, json={"plan": "month3", "max_accounts": 99}).json()
+    assert (r["plan"], r["max_accounts"]) == ("month3", 5)
+    assert client.patch(url, headers=auth, json={"plan": "lifetime"}).status_code == 400
+    assert client.patch(url, headers=auth, json={"plan": "lifetime", "max_accounts": 7}).json()["max_accounts"] == 7
+
+
+@pytest.mark.parametrize("product", SINGLE)
+def test_create_single_machine_trial(client, auth, product):
+    k = _create(client, auth, product=product, duration_days=config.TRIAL_DAYS).json()[0]
+    assert (k["duration_days"], k["duration_label"]) == (1, "1 ngày")
+
+
 @pytest.mark.parametrize("product", SINGLE)
 def test_create_single_machine_products(client, auth, product):
     r = _create(client, auth, product=product, plan="gold")

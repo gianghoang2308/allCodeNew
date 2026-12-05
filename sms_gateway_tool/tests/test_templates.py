@@ -11,9 +11,7 @@ def test_no_builtin_templates():
     assert st.GROUPS == {"notice": "Thông báo", "request": "Đề nghị", "warning": "Cảnh báo"}
 
 
-def test_sms_templates_fit_one_gsm_segment_and_map_seven_fields():
-    short = "VPBank thong bao: {ten}, HD {hd} QH {dpd}ng. Han {han}; min {min}; du no {dn}. LH {lh}."
-    assert st.worst_case_info(short)[1] == 1
+def test_map_seven_short_fields():
     assert {name: st.field_for(name) for name in ("ten", "hd", "dpd", "han", "min", "dn", "sdt")} == {
         "ten": "hoten", "hd": "mahd", "dpd": "songay", "han": "han",
         "min": "sotien", "dn": "tongduno", "sdt": "sdt",
@@ -34,11 +32,11 @@ def test_sms_info(text, expected):
     assert st.sms_info(text) == expected
 
 
-def test_worst_case_counts_unknown_columns():
-    assert st.worst_case_info("{Địa chỉ}")[0] == len(st.WORST_OTHER)
-    assert st.worst_case_info("{hoten}")[0] == 30
-    assert st.worst_case_info("{Họ và tên}")[0] == 30   # alias cột Excel
-    assert st.worst_case_info("Chào bạn")[0] == len("Chào bạn")
+def test_auto_name_skips_used_and_legacy_names():
+    tpls = [{"name": "Thông báo 1", "text": "a", "group": "notice"},
+            {"name": "thông  báo 2", "text": "b", "group": "notice"}]
+    assert st.auto_name(tpls, "notice") == "Thông báo 3"
+    assert st.auto_name(tpls, "warning") == "Cảnh báo 1"
 
 
 def test_auto_template():

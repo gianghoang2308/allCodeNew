@@ -4,9 +4,9 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-PlanName = Literal["basic", "bronze", "silver", "gold"]
+PlanName = Literal["trial", "month1", "month3", "month6", "year1", "lifetime", "basic", "bronze", "silver", "gold"]
 ProductName = Literal["zalo", "sms", "sms_mobile", "email", "email_mobile"]
-DurationDays = Literal[30, 90, 180, 365]
+DurationDays = Literal[1, 30, 90, 180, 365]   # 1 = dung thu
 # Cot INET tra ve ipaddress.IPv4Address -> doi sang chuoi
 IpStr = Annotated[str | None, BeforeValidator(lambda v: None if v is None else str(v))]
 # Khop voi CHECK users_email_check trong DB (frontend gui null khi bo trong)
@@ -165,7 +165,8 @@ class LicenseCreate(BaseModel):
     product: ProductName = "zalo"
     plan: PlanName | None = None               # bat buoc voi zalo; sms/email luon la goi standard
     quantity: int = Field(default=1, ge=1, le=100)
-    duration_days: DurationDays | None = None  # None = vinh vien; han tinh tu luc tao key
+    duration_days: DurationDays | None = None  # None = vinh vien; han tinh tu luc tao key. Goi Zalo moi: theo goi
+    max_accounts: int | None = Field(default=None, ge=1, le=1000)   # chi goi Zalo "lifetime" (tuy chinh so TK)
     user_id: int | None = None                 # khach co san
     new_user: UserCreate | None = None         # hoac tao khach moi cung luc
     note: str | None = None
@@ -173,6 +174,7 @@ class LicenseCreate(BaseModel):
 
 class LicenseUpdate(BaseModel):
     plan: PlanName | None = None
+    max_accounts: int | None = Field(default=None, ge=1, le=1000)   # chi goi Zalo "lifetime"
     user_id: int | None = None
     note: str | None = None
     expires_at: datetime | None = None

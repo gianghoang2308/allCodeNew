@@ -28,6 +28,8 @@ class LicenseNetworkException(message: String, val busy: Boolean = false) : Lice
 
 data class LicenseInfo(val key: String, val json: JSONObject, val offline: Boolean = false) {
     val expiresAt: String? get() = json.optString("expires_at").takeIf { it.isNotEmpty() && it != "null" }
+    /** Key dùng thử (admin tạo với thời hạn 1 ngày). */
+    val isTrial: Boolean get() = json.optInt("duration_days", 0) == 1
     val customerName: String? get() = json.optString("customer_name").takeIf { it.isNotEmpty() && it != "null" }
 }
 
@@ -229,7 +231,8 @@ class LicenseClient(context: Context) {
 
     fun statusText(info: LicenseInfo): String {
         val left = daysLeft(info)
-        val expiry = if (left == null) "vĩnh viễn" else "hạn đến ${fmtDate(info.expiresAt)} (còn $left ngày)"
+        val expiry = (if (info.isTrial) "dùng thử 1 ngày, " else "") +
+            if (left == null) "vĩnh viễn" else "hạn đến ${fmtDate(info.expiresAt)} (còn $left ngày)"
         return buildString {
             append("🔑 ${info.key} · $expiry")
             info.customerName?.let { append(" · $it") }

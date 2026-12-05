@@ -73,7 +73,9 @@ NOTE_ERROR = "Lỗi: {reason}"
 # ---- Selector Zalo Web (CẦN KIỂM TRA bằng: playwright codegen https://chat.zalo.me) ----
 SEL_SEARCH_INPUT = '#contact-search-input'   # đã kiểm tra 28/10/2026: ô này không có placeholder
 SEL_MESSAGE_BOX = 'div[contenteditable="true"]'
-SEL_NAV_PROFILE = '.nav__tabs__zalo'          # avatar góc trên trái, thuộc tính title = tên Zalo đang đăng nhập
+SEL_NAV_PROFILE = '.nav__tabs__zalo'          # avatar góc trên trái
+# 04/12/2026: Zalo chuyển title (= tên Zalo đang đăng nhập) từ .nav__tabs__zalo xuống thẻ con .zavatar-container
+SEL_NAV_NAME = '.nav__tabs__zalo .zavatar-container[title]:not([title=""])'
 SEL_NAV_AVATAR = '.nav__tabs__zalo img'
 TEXT_MESSAGE_BUTTON = "Nhắn tin"   # nút trong popup hồ sơ khi tìm người chưa kết bạn
 

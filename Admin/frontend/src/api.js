@@ -84,17 +84,32 @@ export const PRODUCTS = [
 export const PRODUCT_LABEL = Object.fromEntries(PRODUCTS)
 export const isSingleMachine = (product) => ['sms', 'sms_mobile', 'email', 'email_mobile'].includes(product)
 
-export const PLAN_LABEL = { basic: 'Basic', bronze: 'Đồng', silver: 'Bạc', gold: 'Vàng', standard: '1 máy' }
+export const PLAN_LABEL = {
+  trial: 'Dùng thử', month1: '1 tháng', month3: '3 tháng', month6: '6 tháng', year1: '1 năm', lifetime: 'Vĩnh viễn',
+  basic: 'Basic (cũ)', bronze: 'Đồng (cũ)', silver: 'Bạc (cũ)', gold: 'Vàng (cũ)', standard: '1 máy',
+}
 
+// Goi Zalo dang ban: thoi han va so tai khoan di theo goi (khop config.ZALO_PLANS o backend)
+// [ma goi, nhan, so ngay ('' = vinh vien), so tai khoan (null = admin tu nhap)]
 export const PLANS = [
-  ['basic', 'Basic — 5 tài khoản'],
-  ['bronze', 'Đồng — 10 tài khoản'],
-  ['silver', 'Bạc — 15 tài khoản'],
-  ['gold', 'Vàng — 20 tài khoản'],
+  ['trial', 'Dùng thử 1 ngày — 1 tài khoản', '1', 1],
+  ['month1', '1 tháng — tối đa 3 tài khoản', '30', 3],
+  ['month3', '3 tháng — tối đa 5 tài khoản', '90', 5],
+  ['month6', '6 tháng — tối đa 15 tài khoản', '180', 15],
+  ['year1', '1 năm — tối đa 20 tài khoản', '365', 20],
+  ['lifetime', 'Vĩnh viễn — tùy chỉnh số tài khoản', '', null],
+]
+// Goi cu: key da ban van hien/sua duoc, khong tao moi
+export const LEGACY_PLANS = [
+  ['basic', 'Basic (cũ) — 5 tài khoản'],
+  ['bronze', 'Đồng (cũ) — 10 tài khoản'],
+  ['silver', 'Bạc (cũ) — 15 tài khoản'],
+  ['gold', 'Vàng (cũ) — 20 tài khoản'],
 ]
 
-// Thoi han hop le (DB chi nhan 30/90/180/365 hoac vinh vien)
+// Thoi han hop le (DB chi nhan 1/30/90/180/365 hoac vinh vien); 1 ngay = key dung thu
 export const DURATIONS = [
+  ['1', 'Dùng thử 1 ngày'],
   ['30', '30 ngày'],
   ['90', '90 ngày'],
   ['180', '180 ngày'],

@@ -7,20 +7,27 @@ Dashboard tạo & quản lý key bản quyền.
 
 ## Gói bản quyền
 
-| Gói            | Số tài khoản Zalo |
-|----------------|-------------------|
-| basic          | 5                 |
-| bronze (Đồng)  | 10                |
-| silver (Bạc)   | 15                |
-| gold (Vàng)    | 20                |
+Gói Zalo: thời hạn và số tài khoản đi theo gói.
 
-Sửa trong `backend/app/config.py` → `PLANS`.
+| Gói        | Thời hạn   | Số tài khoản Zalo |
+|------------|------------|-------------------|
+| `trial`    | 1 ngày (dùng thử) | 1          |
+| `month1`   | 1 tháng (30 ngày) | 3          |
+| `month3`   | 3 tháng (90 ngày) | 5          |
+| `month6`   | 6 tháng (180 ngày) | 15        |
+| `year1`    | 1 năm (365 ngày) | 20          |
+| `lifetime` | vĩnh viễn  | admin tự nhập     |
+
+Gói cũ `basic` 5 / `bronze` 10 / `silver` 15 / `gold` 20 vẫn chạy với key đã bán, chỉ không tạo mới trên trang admin.
+Key SMS / Email chọn thời hạn 1 ngày (dùng thử) / 30 / 90 / 180 / 365 ngày hoặc vĩnh viễn.
+
+Sửa trong `backend/app/config.py` → `ZALO_PLANS`, `LEGACY_PLANS`. Cần chạy migration `supabase/migrations/20261206090000_zalo_duration_plans_trial.sql`.
 
 ## Sản phẩm (cột `licenses.product`)
 
 | Sản phẩm | Gói | Số máy | Chuyển máy |
 |----------|-----|--------|-----------|
-| `zalo`   | basic / bronze / silver / gold | tối đa 3 | Đăng xuất trong tool để nhả slot; admin gỡ máy được |
+| `zalo`   | trial / month1 / month3 / month6 / year1 / lifetime (cũ: basic / bronze / silver / gold) | tối đa 3 | Đăng xuất trong tool để nhả slot; admin gỡ máy được |
 | `sms`    | `standard` | **1 máy tính** | **Không** — máy kích hoạt đầu tiên được gắn cố định (`bound_machine_id`), máy khác phải mua key mới |
 | `sms_mobile` | `standard` | **1 điện thoại** | như `sms`, nhưng chỉ dùng trong app Android (mã máy tiền tố `m:`) |
 | `email`  | `standard` | **1 máy tính** | như `sms` |

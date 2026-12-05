@@ -343,10 +343,18 @@ def test_send_cancelled_while_waiting_qr_not_reported_as_done(no_threads_no_popu
 def test_send_done_offers_save_after_running_off(no_threads_no_popups):
     app = FakeApp()
     a = make_tab(app, "A")
-    a.sender = SimpleNamespace(run=MagicMock(return_value=(3, 1)))
+    a.sender = SimpleNamespace(run=MagicMock(return_value=(3, 1)), stopped=False)
     gui.AccountTab._worker(a, [0], 5)
     flush(a)
     assert a.offers == ["Hoàn thành: 3 thành công, 1 thất bại"] and not a.is_running
+
+
+def test_send_stopped_summary(no_threads_no_popups):
+    a = make_tab(FakeApp(), "A")
+    a.sender = SimpleNamespace(run=MagicMock(return_value=(1, 0)), stopped=True)
+    gui.AccountTab._worker(a, [0], 5)
+    flush(a)
+    assert a.offers == ["Đã dừng: 1 thành công, 0 thất bại"] and not a.is_running
 
 
 def test_send_error_still_offers_save(no_threads_no_popups):

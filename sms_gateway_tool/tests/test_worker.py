@@ -102,6 +102,53 @@ def test_stop_flag(qapp):
     assert finals(ev) == {0: main.UNCONFIRMED}
 
 
+def test_stop_waits_for_result_of_sent_message(qapp):
+    """Bấm Dừng sau tin 1: không gửi tin 2, nhưng chờ điện thoại báo tin 1 gửi được rồi mới kết thúc."""
+    holder = {}
+    c = FakeClient([msg("a", "Pending"), msg("b", "Pending")],
+                   {"a": [msg("a", "Processed"), msg("a", "Sent")]},
+                   on_send=lambda n: setattr(holder["w"], "is_running", False) if n == 1 else None)
+    rows = [{"phone": "0900000001", "rendered": "x"}, {"phone": "0900000002", "rendered": "y"}]
+    w = main.SMSWorker(SETTINGS, rows, 6)
+    holder["w"] = w
+    w.client = c
+    w.msleep = lambda ms: None
+    ev, stopping = [], []
+    w.progress_signal.connect(lambda *a: ev.append(a))
+    w.stopping_signal.connect(stopping.append)
+    w.run()
+    assert len(c.sent) == 1
+    assert finals(ev) == {0: "Đã gửi"} and stopping and stopping[0] == 1
+
+
+def test_abort_skips_final_wait(qapp):
+    holder = {}
+    def stop(n):
+        holder["w"].is_running = False
+        holder["w"].abort = True
+    c = FakeClient([msg("a", "Pending")], {"a": [msg("a", "Sent")]}, on_send=stop)
+    w = main.SMSWorker(SETTINGS, [{"phone": "0900000001", "rendered": "x"}], 6)
+    holder["w"] = w
+    w.client = c
+    w.msleep = lambda ms: None
+    ev = []
+    w.progress_signal.connect(lambda *a: ev.append(a))
+    w.run()
+    assert finals(ev) == {0: main.UNCONFIRMED}   # đóng tool: không chờ
+
+
+def test_countdown_between_messages(qapp):
+    c = FakeClient([msg("a", "Sent"), msg("b", "Sent")])
+    rows = [{"phone": "0900000001", "rendered": "x"}, {"phone": "0900000002", "rendered": "y"}]
+    w = main.SMSWorker(SETTINGS, rows, 4)
+    w.client = c
+    w.msleep = lambda ms: None
+    ticks = []
+    w.countdown_signal.connect(ticks.append)
+    w.run()
+    assert ticks == [4, 3, 2, 1, 0]
+
+
 def test_never_confirmed_becomes_unconfirmed(qapp):
     c = FakeClient([msg("a", "Pending")], {"a": [msg("a", "Processed")]})
     _, ev = run_worker(qapp, c, n_rows=1)

@@ -102,6 +102,10 @@ code.key:hover { background: #dfe7fa; }
 .plan-bronze { background: #f8e9dc; color: #8a4b1c; }
 .plan-silver { background: #e9edf2; color: #4a5768; border: 1px solid #cfd6df; }
 .plan-gold { background: #fdf3d8; color: #9a6b00; }
+.plan-trial { background: #e6f6ee; color: #1d7a4a; }
+.plan-month1, .plan-month3 { background: #e8f0fd; color: #2456a6; }
+.plan-month6, .plan-year1 { background: #fdf3d8; color: #9a6b00; }
+.plan-lifetime { background: #f1e6fd; color: #7a2fc7; }
 .prod-zalo { background: #e3f0ff; color: #0b5cad; }
 .prod-sms { background: #e4f7ec; color: #17733f; }
 .prod-sms_mobile { background: #fff4e0; color: #9a5b00; }

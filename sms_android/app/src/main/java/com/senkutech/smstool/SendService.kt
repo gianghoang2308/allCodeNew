@@ -71,7 +71,7 @@ class SendService : Service() {
         AppState.progress.value = 0 to ids.size
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SMSTool:send").apply { acquire(6 * 60 * 60 * 1000L) }
-        val delayMs = intent.getIntExtra("delay", 30) * 1000L
+        val delayMs = intent.getIntExtra("delay", 5) * 1000L
         val subId = intent.getIntExtra("sub", -1)
         scope.launch { run(ids.toList(), delayMs, subId) }
         return START_NOT_STICKY
@@ -111,7 +111,14 @@ class SendService : Service() {
 
     private suspend fun waitStep(ms: Long) {
         var left = ms
-        while (left > 0 && !stopRequested) { val s = minOf(500L, left); delay(s); left -= s }
+        try {
+            while (left > 0 && !stopRequested) {
+                AppState.nextInSec.value = ((left + 999) / 1000).toInt()   // làm tròn lên: 30, 29, ... 1
+                val s = minOf(500L, left); delay(s); left -= s
+            }
+        } finally {
+            AppState.nextInSec.value = 0
+        }
     }
 
     @Suppress("DEPRECATION")

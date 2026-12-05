@@ -145,6 +145,7 @@ fun MainScreen(
     val fileName by AppState.fileName.collectAsState()
     val sending by AppState.sending.collectAsState()
     val progress by AppState.progress.collectAsState()
+    val nextInSec by AppState.nextInSec.collectAsState()
     val summary by AppState.finishedSummary.collectAsState()
     val noAccent by AppState.noAccent.collectAsState()
 
@@ -289,8 +290,13 @@ fun MainScreen(
                             progress = { if (progress.second == 0) 0f else progress.first.toFloat() / progress.second },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Text(if (sending) "Đang gửi ${progress.first}/${progress.second}…" else "Đã xong ${progress.first}/${progress.second}",
-                            fontSize = 12.sp)
+                        Text(
+                            when {
+                                !sending -> "Đã xong ${progress.first}/${progress.second}"
+                                nextInSec > 0 -> "Đang gửi ${progress.first}/${progress.second}… · tin tiếp theo sau $nextInSec giây"
+                                else -> "Đang gửi ${progress.first}/${progress.second}…"
+                            },
+                            fontSize = 12.sp, fontWeight = if (sending && nextInSec > 0) FontWeight.SemiBold else FontWeight.Normal)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedButton(onClick = { pickTemplate = true }, enabled = !sending && rows.isNotEmpty(),
@@ -500,6 +506,7 @@ private fun CustomerCard(c: Customer, enabled: Boolean, onToggle: (Boolean) -> U
 /**
  * Popup soạn tin: sửa mẫu (initialName != null -> có ô tên) hoặc sửa nội dung riêng 1 khách (có ô "Dùng mẫu").
  * onSave(tên, nội dung, tên mẫu đã chọn) trả false để giữ popup mở.
+ * newGroup != null: đang thêm mẫu mới vào nhóm đó -> để trống tên thì tự đặt "<nhóm> N".
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -509,6 +516,7 @@ fun MessageDialog(
     initialText: String,
     customer: Customer?,
     readOnly: Boolean = false,
+    newGroup: String? = null,
     onDismiss: () -> Unit,
     onSave: (String, String, String?) -> Boolean,
 ) {
@@ -576,8 +584,12 @@ fun MessageDialog(
             if (!readOnly) TextButton(onClick = {
                 val text = tf.text.trim()
                 if (text.isEmpty()) { warn = "Chưa nhập nội dung tin nhắn"; return@TextButton }
-                // Không gõ tên mẫu -> tự đặt tên, không bắt người dùng nhập
-                val finalName = if (initialName != null && name.isBlank()) AppState.autoTemplateName() else name.trim()
+                // Mẫu mới để trống tên -> tự đặt tên theo nhóm của mẫu; sửa mẫu cũ mà xóa tên -> giữ tên cũ
+                val finalName = when {
+                    name.isNotBlank() -> name.trim()
+                    newGroup != null -> AppState.autoTemplateName(newGroup)
+                    else -> initialName.orEmpty()
+                }
                 if (!onSave(finalName, text, picked)) warn = "Tên mẫu \"$finalName\" đã có hoặc trùng tên mẫu cũ đã bỏ, hãy đặt tên khác"
             }) { Text("Lưu") }
         },
@@ -655,6 +667,7 @@ private fun NewTemplateDialog(onDismiss: () -> Unit) {
         initialName = "",
         initialText = "",
         customer = null,
+        newGroup = group,
         onDismiss = onDismiss,
         onSave = { name, text, _ ->
             AppState.putTemplate(null, Template(name, text, group)).also { if (it) onDismiss() }
@@ -755,6 +768,7 @@ private fun TemplatesScreen(onBack: () -> Unit, onPopup: (Popup) -> Unit) {
             initialName = t?.name ?: "",
             initialText = t?.text ?: "",
             customer = sample,
+            newGroup = group.takeIf { t == null },
             onDismiss = { editIndex = null },
             onSave = { name, text, _ ->
                 AppState.putTemplate(i.takeIf { t != null }, t?.copy(name = name, text = text) ?: Template(name, text, group))

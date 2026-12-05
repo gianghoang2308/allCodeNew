@@ -194,9 +194,18 @@ def create_licenses(body: LicenseCreate, db: Session = Depends(get_db), me: Admi
         raise HTTPException(400, "Chọn khách hàng hoặc nhập khách hàng mới")
     if user.status == "blocked":
         raise HTTPException(400, "Khách hàng đang bị khóa, không thể cấp key mới")
+    duration_days = body.duration_days
     if body.product in config.SINGLE_MACHINE_PRODUCTS:
         # sms/email: 1 goi duy nhat, 1 may co dinh (max_accounts khong dung, dat 1 cho qua CHECK > 0)
         plan, max_accounts, max_devices = config.SINGLE_MACHINE_PLAN, 1, 1
+    elif body.plan in config.ZALO_PLANS:
+        # goi moi: thoi han va so tai khoan di theo goi; vinh vien thi admin tu nhap so tai khoan
+        duration_days, max_accounts = config.ZALO_PLANS[body.plan]
+        if max_accounts is None:
+            if not body.max_accounts:
+                raise HTTPException(400, "Nhập số tài khoản Zalo cho gói vĩnh viễn")
+            max_accounts = body.max_accounts
+        plan, max_devices = body.plan, config.MAX_MACHINES_PER_KEY
     elif body.plan:
         plan, max_accounts, max_devices = body.plan, config.PLANS[body.plan], config.MAX_MACHINES_PER_KEY
     else:
@@ -210,9 +219,9 @@ def create_licenses(body: LicenseCreate, db: Session = Depends(get_db), me: Admi
         # moi DB - ca SQLite khi test - cho cung ket qua)
         # 1 dong ho cho ca ngay tao lan han (duration_label so sanh 2 gia tri nay)
         made_at = _now()
-        expires = made_at + timedelta(days=body.duration_days) if body.duration_days else None
+        expires = made_at + timedelta(days=duration_days) if duration_days else None
         lic = License(license_key=key, user_id=user.id, product=body.product, plan=plan, max_accounts=max_accounts,
-                      max_devices=max_devices, duration_days=body.duration_days, expires_at=expires, created_at=made_at,
+                      max_devices=max_devices, duration_days=duration_days, expires_at=expires, created_at=made_at,
                       note=body.note, created_by_id=me.id)
         db.add(lic)
         created.append(lic)
@@ -229,8 +238,13 @@ def update_license(license_id: int, body: LicenseUpdate, db: Session = Depends(g
     if body.plan is not None and body.plan != lic.plan:
         if _single(lic):
             raise HTTPException(400, f"Key {config.PRODUCTS[lic.product]} không có gói để đổi")
+        if body.plan == "lifetime" and not body.max_accounts:
+            raise HTTPException(400, "Nhập số tài khoản Zalo cho gói vĩnh viễn")
         lic.plan = body.plan
-        lic.max_accounts = config.PLANS[body.plan]
+        # doi goi chi doi so tai khoan; han dung admin tu sua (o "Hết hạn") de khong mat ngay khach da tra
+        lic.max_accounts = config.PLANS[body.plan] or body.max_accounts
+    if body.max_accounts is not None and lic.plan == "lifetime":
+        lic.max_accounts = body.max_accounts
     if body.user_id is not None and body.user_id != lic.user_id:
         if db.get(User, body.user_id) is None:
             raise HTTPException(404, "Không tìm thấy khách hàng")

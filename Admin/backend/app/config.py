@@ -61,10 +61,24 @@ PRODUCTS = {"zalo": "Zalo", "sms": "SMS máy tính", "sms_mobile": "SMS điện 
 SINGLE_MACHINE_PRODUCTS = {"sms", "sms_mobile", "email", "email_mobile"}
 SINGLE_MACHINE_PLAN = "standard"
 
-# Goi ban quyen -> so tai khoan Zalo toi da
-PLANS = {
+# Goi Zalo ban tu 12/2026: goi -> (so ngay, so tai khoan Zalo toi da). Thoi han di theo goi.
+# lifetime: vinh vien, admin tu nhap so tai khoan (max_accounts None = tuy chinh)
+ZALO_PLANS = {
+    "trial": (1, 1),      # dung thu 1 ngay, 1 tai khoan
+    "month1": (30, 3),
+    "month3": (90, 5),
+    "month6": (180, 15),
+    "year1": (365, 20),
+    "lifetime": (None, None),
+}
+# Goi cu (key da ban van dung binh thuong, trang admin khong tao moi): goi -> so tai khoan
+LEGACY_PLANS = {
     "basic": 5,
     "bronze": 10,   # Dong
     "silver": 15,   # Bac
     "gold": 20,     # Vang
 }
+# Moi goi Zalo -> so tai khoan mac dinh (None = tuy chinh)
+PLANS = {**{k: v[1] for k, v in ZALO_PLANS.items()}, **LEGACY_PLANS}
+# Thoi han dung thu (ngay) - ca key SMS / Email cung tao duoc key dung thu
+TRIAL_DAYS = 1

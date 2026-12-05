@@ -137,3 +137,19 @@ def test_stop_during_quota_wait(tmp_path, monkeypatch):
 def test_save_history_missing_dir_does_not_raise(tmp_path):
     sender.save_history(str(tmp_path / "nope"), [1.0])
     assert sender.load_history(str(tmp_path / "nope")) == []
+
+
+def test_stop_while_sending_finishes_current_message(tmp_path, monkeypatch):
+    """Bấm Dừng lúc tin 1 đang gửi: tin 1 vẫn gửi xong và có kết quả, tin 2 không gửi."""
+    store = make_store(tmp_path, ["0900000001", "0900000002"])
+    bs = sender.BatchSender(store, profile_dir=str(tmp_path), max_per_hour=100)
+    original = FakeClient.send_message
+
+    def send_and_press_stop(self, phone, message):
+        bs.stop()   # bấm Dừng giữa lúc đang gửi
+        return original(self, phone, message)
+    monkeypatch.setattr(FakeClient, "send_message", send_and_press_stop)
+    assert not bs.stopped
+    ok, fail = bs.run(store.indices(), delay=0)
+    assert (ok, fail) == (1, 0) and bs.stopped
+    assert store.status(0) == cfg.STATUS_OK and store.status(1) != cfg.STATUS_OK

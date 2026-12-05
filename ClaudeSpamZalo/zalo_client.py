@@ -189,13 +189,29 @@ class ZaloClient:
             return False
 
     def get_profile(self) -> dict:
-        """Tài khoản đang đăng nhập: {"zalo_name", "uid", "avatar": bytes ảnh (nếu có)}. Lỗi thì trả {}."""
+        """Tài khoản đang đăng nhập: {"zalo_name", "uid", "name_known", "avatar": bytes ảnh (nếu có)}. Lỗi thì trả {}.
+
+        Không đọc được tên thật -> zalo_name là tên tạm ("Zalo <uid>") để vẫn biết là đã đăng nhập,
+        name_known = False để apply_profile không ghi đè tên thật đã lưu."""
         page = self.page
         try:
             nav = page.locator(cfg.SEL_NAV_PROFILE).first
             nav.wait_for(state="attached", timeout=10_000)
-            info = {"zalo_name": nav.get_attribute("title") or "",
-                    "uid": page.evaluate("localStorage.getItem('sh_zlast_uid')") or ""}
+            uid = page.evaluate("localStorage.getItem('sh_zlast_uid')") or ""
+            name = (nav.get_attribute("title") or "").strip()   # giao diện cũ
+            if not name:
+                named = page.locator(cfg.SEL_NAV_NAME).first
+                if named.count():
+                    name = (named.get_attribute("title") or "").strip()
+            if not name and uid:   # dự phòng: Zalo lưu tên theo uid trong localStorage ("0_<uid>")
+                name = page.evaluate(
+                    "uid => { try { return JSON.parse(localStorage.getItem('0_' + uid) || '{}').zName || '' }"
+                    " catch (e) { return '' } }", uid) or ""
+            name_known = bool(name)
+            if not name_known:
+                log.warning("Vào được Zalo nhưng không đọc được tên tài khoản (Zalo đổi giao diện?)")
+                name = f"Zalo {uid[-6:]}" if uid else "Zalo (không rõ tên)"
+            info = {"zalo_name": name, "uid": uid, "name_known": name_known}
         except Exception as e:
             log.warning("Không đọc được thông tin tài khoản: %s", e)
             return {}

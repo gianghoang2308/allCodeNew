@@ -69,6 +69,11 @@ class BatchSender:
     def stop(self) -> None:
         self._stop.set()
 
+    @property
+    def stopped(self) -> bool:
+        """Đã bấm Dừng (tin đang gửi dở vẫn được gửi xong và có kết quả, chỉ không gửi tin mới)."""
+        return self._stop.is_set()
+
     def _sleep(self, seconds: float) -> None:
         """Ngủ nhưng thoát ngay khi bấm Dừng."""
         end = time.time() + seconds

@@ -12,7 +12,8 @@ from functools import cache
 
 import config as cfg
 
-PLAN_LABELS = {"basic": "Basic", "bronze": "Đồng", "silver": "Bạc", "gold": "Vàng"}
+PLAN_LABELS = {"trial": "Dùng thử", "month1": "1 tháng", "month3": "3 tháng", "month6": "6 tháng", "year1": "1 năm",
+               "lifetime": "Vĩnh viễn", "basic": "Basic", "bronze": "Đồng", "silver": "Bạc", "gold": "Vàng"}
 _SIGN_SALT = "zs-license-cache-v3"   # đổi version khi info từ server thêm trường mới -> cache cũ tự verify lại
 _RPC = {"activate": "activate_license", "verify": "verify_license", "deactivate": "deactivate_device"}
 _offline_until = 0.0   # time.monotonic(): trước mốc này dùng luôn cache offline, không gọi lại server

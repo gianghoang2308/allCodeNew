@@ -55,11 +55,6 @@ LEGACY_DEFAULT_NAMES = {
 }
 SHORT_FIELD_ALIASES = {"ten": "hoten", "hd": "mahd", "dpd": "songay", "min": "sotien", "dn": "tongduno"}
 
-# Dữ liệu dài để phân tích độ dài trong kiểm thử; tin thật luôn được kiểm tra sau khi điền biến.
-WORST_VALUES = {"hoten": "X" * 30, "mahd": "X" * 15, "sotien": "1.999.999.999", "songay": "999",
-                "han": "30/11/2026", "sdt": "0901234567", "lh": DEFAULT_CONTACT_PHONE, "tongduno": "1.999.999.999",
-                "makh": "X" * 12}
-WORST_OTHER = "X" * 20   # cột Excel khác (không phải biến chuẩn)
 
 
 # Bảng chữ GSM 7-bit (tin không dấu): 160 ký tự/tin. Có ký tự ngoài bảng (chữ có dấu...) -> 70 ký tự/tin.
@@ -207,11 +202,14 @@ def load() -> list[dict]:
     ]
 
 
-def worst_case_info(text: str) -> tuple[int, int]:
-    """(số ký tự, số tin) của mẫu khi điền giá trị dài nhất, gửi GSM-7 không dấu."""
-    filled = remove_accents(fill(text, lambda name: WORST_VALUES.get(field_for(name) or "", WORST_OTHER)))
-    length, parts, _ = sms_info(filled)
-    return length, parts
+def auto_name(templates: list[dict], group: str) -> str:
+    """Tên tự đặt khi để trống ô Tên mẫu mới: "<nhóm> 1", "<nhóm> 2"... không trùng mẫu nào (giống bản Android)."""
+    base = GROUPS.get(group, "Mẫu")
+    used = {norm(t["name"]) for t in templates}
+    n = 1
+    while norm(f"{base} {n}") in used or f"{base} {n}" in LEGACY_DEFAULT_NAMES:
+        n += 1
+    return f"{base} {n}"
 
 
 def save(templates: list[dict]) -> None:

@@ -119,6 +119,15 @@ def test_success_converts_expiry_and_caches(client, monkeypatch):
     assert "ngoại tuyến" not in client.status_text(info)
 
 
+def test_trial_key_label(client):
+    trial = {"license_key": KEY, "expires_at": "2099-01-01T00:00:00", "duration_days": 1}
+    assert lc.is_trial(trial) and "dùng thử 1 ngày" in client.status_text(trial)
+    assert client.describe(trial).startswith("Dùng thử ")
+    paid = dict(trial, duration_days=30)
+    assert not lc.is_trial(paid) and "dùng thử" not in client.status_text(paid)
+    assert client.describe(paid).startswith("Bản quyền ")
+
+
 def write_cache(client, hours_ago, info=None):
     info = info or {"valid": True, "expires_at": None}
     client._save(KEY, info)

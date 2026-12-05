@@ -1,5 +1,6 @@
 import sys
 import csv
+import json
 import sqlite3
 import re
 import os
@@ -35,6 +36,23 @@ APP_DIR = Path.home() / "SMSExcelKDEConnect"
 APP_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = APP_DIR / "history.sqlite3"
 UI_SETTINGS_FILE = APP_DIR / "ui_settings.json"   # giao diện sáng/tối người dùng chọn
+SEND_SETTINGS_FILE = APP_DIR / "send_settings.json"   # số giây chờ giữa 2 tin (nhớ giữa các lần mở tool, như bản Android)
+DEFAULT_DELAY, MIN_DELAY, MAX_DELAY = 5, 5, 300
+
+
+def load_delay() -> int:
+    try:
+        value = int(json.loads(SEND_SETTINGS_FILE.read_text(encoding="utf-8"))["delay"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return DEFAULT_DELAY
+    return min(max(value, MIN_DELAY), MAX_DELAY)
+
+
+def save_delay(value: int) -> None:
+    try:
+        SEND_SETTINGS_FILE.write_text(json.dumps({"delay": int(value)}), encoding="utf-8")
+    except OSError:
+        pass
 
 # ==========================================
 # ALIAS CỘT EXCEL
@@ -97,7 +115,7 @@ SEND_OPTIONS = {"no_accent": True}
 
 
 def render_text(template: str, value):
-    """Điền dữ liệu và gửi GSM-7 không dấu để giới hạn mỗi người nhận một SMS."""
+    """Điền dữ liệu; gửi GSM-7 không dấu cho ít SMS nhất (tin dài máy tự ghép nhiều SMS)."""
     text = st.fill(template, value)
     return st.remove_accents(text) if SEND_OPTIONS["no_accent"] else text
 
@@ -209,9 +227,6 @@ def update_row_check(row):
     empty = [p for p in st.missing_values(row["message"], lambda name: row_value(row, name)) if p not in missing]
     if empty:
         row["error"] = "; ".join(filter(None, [row["error"], "Thiếu dữ liệu: " + ", ".join(empty)]))
-    chars, parts, _ = st.sms_info(row["rendered"])
-    if parts > 1:
-        row["error"] = "; ".join(filter(None, [row["error"], f"Vượt giới hạn 1 SMS ({chars} ký tự)"]))
 
 
 def validate_row(phone, name, case, message, due="", amount=""):
@@ -277,13 +292,16 @@ class SMSWorker(QThread):
     # (chỉ số dòng, trạng thái, chi tiết, đã chốt?) — mỗi dòng nhận đúng 1 lần final=True
     progress_signal = Signal(int, str, str, bool)
     finished_signal = Signal()
+    countdown_signal = Signal(int)   # số giây còn chờ trước tin kế tiếp (0 = hết chờ)
+    stopping_signal = Signal(int)    # đã bấm Dừng: còn bấy nhiêu tin chờ điện thoại báo kết quả
 
     def __init__(self, settings, rows, delay_seconds):
         super().__init__()
         self.client = gw.GatewayClient(settings)
         self.rows = rows
         self.delay_seconds = delay_seconds
-        self.is_running = True
+        self.is_running = True   # False = bấm Dừng: không gửi tin mới, nhưng vẫn chờ kết quả tin đã gửi
+        self.abort = False       # True = đóng tool: thoát ngay, không chờ kết quả
         self.pending = {}   # chỉ số dòng -> (mã tin, nhãn hiện tại)
         self.delivery = {}  # dòng đã chốt "Đã gửi", còn chờ báo tới máy: chỉ số dòng -> (mã tin, lúc bắt đầu chờ)
         self._clock = 0     # số giây đã chờ trong lượt gửi (không dùng giờ thật: test chạy không chờ)
@@ -298,7 +316,7 @@ class SMSWorker(QThread):
 
     def _poll(self):
         for idx, (msg_id, _label) in list(self.pending.items()):
-            if not self.is_running:
+            if self.abort:
                 return
             try:
                 label, error, final = self._describe(self.client.state(msg_id))
@@ -323,7 +341,7 @@ class SMSWorker(QThread):
             return
         self._last_delivery_poll = self._clock
         for idx, (msg_id, since) in list(self.delivery.items()):
-            if not self.is_running:
+            if self.abort:
                 return
             if self._clock - since > DELIVERY_TRACK_SECONDS:
                 del self.delivery[idx]
@@ -339,18 +357,30 @@ class SMSWorker(QThread):
                 del self.delivery[idx]
                 self.progress_signal.emit(idx, NOT_DELIVERED, error or "Nhà mạng báo tin không tới máy khách", False)
 
-    def _wait(self, seconds, stop_when_idle=False):
-        """Chờ giữa 2 tin, trong lúc chờ cập nhật trạng thái các tin đã gửi."""
-        waited = 0
-        while waited < seconds and self.is_running:
-            step = min(POLL_SECONDS, seconds - waited)
+    def _wait(self, seconds, final=False):
+        """Chờ (từng giây, để đếm ngược), cứ POLL_SECONDS giây hỏi trạng thái các tin đã gửi 1 lần.
+        Chờ giữa 2 tin: bấm Dừng là thôi chờ. Chờ cuối (final): dừng sớm khi đã có kết quả; nếu đã bấm Dừng thì
+        chỉ chờ các tin chưa biết gửi được hay lỗi, không chờ báo tới máy khách."""
+        waited = since_poll = 0
+        while waited < seconds and not self.abort and (final or self.is_running):
+            if final:
+                if not self.pending and (not self.is_running or not self.delivery):
+                    return
+                if not self.is_running:
+                    self.stopping_signal.emit(len(self.pending))
+            else:
+                self.countdown_signal.emit(seconds - waited)
+            step = min(1, seconds - waited)
             self.msleep(int(step * 1000))
             waited += step
+            since_poll += step
             self._clock += step
-            self._poll()
-            self._poll_delivery()
-            if stop_when_idle and not self.pending and not self.delivery:
-                return
+            if since_poll >= POLL_SECONDS or waited >= seconds:
+                since_poll = 0
+                self._poll()
+                self._poll_delivery()
+        if not final:
+            self.countdown_signal.emit(0)
 
     def run(self):
         for idx, r in enumerate(self.rows):
@@ -372,9 +402,9 @@ class SMSWorker(QThread):
             if idx < len(self.rows) - 1 and self.is_running:
                 self._wait(self.delay_seconds)
 
-        # Chờ thêm để biết kết quả các tin cuối (dừng sớm nếu đã có hết)
-        if self.is_running:
-            self._wait(FINAL_WAIT_SECONDS, stop_when_idle=True)
+        # Chờ thêm để biết kết quả các tin đã gửi (dừng sớm nếu đã có hết). Bấm Dừng cũng chờ: tin đã giao cho
+        # điện thoại phải báo gửi được / lỗi rồi tool mới dừng hẳn. Chỉ đóng tool (abort) mới bỏ qua.
+        self._wait(FINAL_WAIT_SECONDS, final=True)
         for idx, (msg_id, label) in self.pending.items():
             if label not in gw.SUCCESS_LABELS:
                 label = UNCONFIRMED   # điện thoại chưa báo lại: kiểm tra trước khi gửi lại để tránh trùng
@@ -563,6 +593,7 @@ class SmsTextDialog(QDialog):
         if name is not None:
             lay.addWidget(QLabel("Tên mẫu:"))
             self.name_edit = QLineEdit(name)
+            self.name_edit.setPlaceholderText("Để trống: mẫu mới tự đặt tên, mẫu cũ giữ tên cũ")
             lay.addWidget(self.name_edit)
         if templates_list and not readonly:
             pick = QHBoxLayout()
@@ -640,11 +671,11 @@ class SmsTextDialog(QDialog):
         self.preview.setPlainText(filled)
         missing = st.missing_values(raw, self.resolve)
         chars, parts, unicode = st.sms_info(filled)
-        ok = not missing and parts == 1
+        ok = not missing
         state = "Hợp lệ" if ok else "Chưa hợp lệ"
         detail = f"{chars} ký tự · {parts} SMS · {'Unicode' if unicode else 'GSM-7'}"
         if parts > 1:
-            detail += " · vượt giới hạn 1 SMS"
+            detail += " · tin dài, tính phí nhiều SMS"
         if missing:
             detail += " · thiếu " + ", ".join(dict.fromkeys(missing))
         self.counter.setText(f"{state}: {detail}")
@@ -653,16 +684,8 @@ class SmsTextDialog(QDialog):
     def _save(self):
         text = self.txt.toPlainText().strip()
         name = self.name_edit.text().strip() if self.name_edit else self.picked
-        if not text or (self.name_edit and not name):
-            QMessageBox.warning(self, "Cảnh báo", "Chưa nhập đủ nội dung")
-            return
-        worst_chars, worst_parts = st.worst_case_info(text)
-        if worst_parts > 1:
-            QMessageBox.warning(
-                self, "Vượt giới hạn 1 SMS",
-                f"Với khách tên dài / số tiền lớn, tin này dài tới {worst_chars} ký tự = {worst_parts} SMS.\n"
-                "Hãy rút gọn nội dung trước khi lưu.",
-            )
+        if not text:   # ô tên mẫu để trống: on_save tự đặt tên (mẫu mới) hoặc giữ tên cũ (sửa mẫu)
+            QMessageBox.warning(self, "Cảnh báo", "Chưa nhập nội dung tin nhắn")
             return
         if self.on_save(name, text) is False:
             return
@@ -818,22 +841,20 @@ class TemplatePanel(QFrame):
         self.win.apply_template(self.templates[i])
 
     def add(self):
-        name = f"Mẫu {len(self.templates) + 1}"
-        while any(t["name"] == name for t in self.templates):
-            name += " mới"
-
         def on_save(name, text):
+            name = name or st.auto_name(self.templates, self.group)   # để trống -> "<nhóm> N" (giống bản Android)
             if self._name_taken(name):
                 return False
             self.templates.append({"name": name, "text": text, "group": self.group})
             self._save()
 
-        SmsTextDialog(self, f"Nhập mẫu mới ({st.GROUPS[self.group]})", "", "", on_save, name=name, **self.win.template_context()).exec()
+        SmsTextDialog(self, f"Nhập mẫu mới ({st.GROUPS[self.group]})", "", "", on_save, name="", **self.win.template_context()).exec()
 
     def edit(self, i):
         t = self.templates[i]
 
         def on_save(name, text):
+            name = name or t["name"]   # xóa trống tên khi sửa -> giữ tên cũ
             if self._name_taken(name, skip=t):
                 return False
             t.update(name=name, text=text)
@@ -957,16 +978,19 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.select_all)
         controls.addWidget(self.select_none)
         controls.addStretch()
-        self.no_accent = QCheckBox("Gửi không dấu (GSM-7, tối đa 1 SMS)")
-        self.no_accent.setToolTip("Bắt buộc gửi không dấu để mỗi tin nằm gọn trong một SMS.")
+        self.no_accent = QCheckBox("Gửi không dấu (GSM-7, ít SMS nhất)")
+        self.no_accent.setToolTip("Bắt buộc gửi không dấu (GSM-7) để ít SMS nhất. Tin dài vẫn gửi được, tính phí nhiều SMS.")
         self.no_accent.setChecked(True)
         self.no_accent.setEnabled(False)
         controls.addWidget(self.no_accent)
 
         controls.addWidget(QLabel("Khoảng cách (giây):"))
         self.delay = QSpinBox()
-        self.delay.setRange(5, 300)
-        self.delay.setValue(30)
+        self.delay.setRange(MIN_DELAY, MAX_DELAY)
+        self.delay.setValue(load_delay())
+        self.delay.valueChanged.connect(save_delay)
+        self.delay.setToolTip("Số giây chờ giữa 2 tin. Khóa khi đang gửi; dừng hẳn (đã có kết quả tin đang gửi) "
+                              "thì chỉnh lại được.")
         controls.addWidget(self.delay)
         
         self.preview_btn = QPushButton("Xem trước")
@@ -1123,7 +1147,7 @@ class MainWindow(QMainWindow):
 
             chars, parts, unicode = st.sms_info(r["rendered"])
             check = r["error"] or (
-                f"{'⚠ ' if parts > 1 else 'OK · '}{chars} ký tự · {parts} SMS · "
+                f"OK · {chars} ký tự · {parts} SMS{' (tin dài)' if parts > 1 else ''} · "
                 f"{'Unicode' if unicode else 'GSM-7'}"
             )
             content = (f"[{r['template']}] " if r["template"] else "") + r["rendered"]
@@ -1372,6 +1396,7 @@ class MainWindow(QMainWindow):
 
         self.send_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
+        self.delay.setEnabled(False)   # số giây chờ đọc 1 lần lúc bắt đầu -> khóa để không hiểu nhầm là đổi được giữa chừng
         self.progress.setMaximum(len(chosen))
         self.progress.setValue(0)
         
@@ -1380,13 +1405,16 @@ class MainWindow(QMainWindow):
         self.worker = SMSWorker(settings, chosen, self.delay.value())
         self.worker.progress_signal.connect(self.on_sms_result)
         self.worker.finished_signal.connect(self.on_sms_finished)
+        self.worker.countdown_signal.connect(self.on_countdown)
+        self.worker.stopping_signal.connect(self.on_stopping)
+        self.next_in = 0
         self.worker.start()
 
     def on_sms_result(self, row_index, status, details, final):
         if row_index not in self.counted:   # mỗi tin chỉ tính 1 lần vào thanh tiến trình
             self.counted.add(row_index)
             self.progress.setValue(self.progress.value() + 1)
-            self.status_label.setText(f"Đang gửi... {self.progress.value()}/{self.progress.maximum()}")
+            self._show_sending()
         rows = self.worker.rows if self.worker else []
         if row_index < len(rows):
             r = rows[row_index]
@@ -1426,9 +1454,26 @@ class MainWindow(QMainWindow):
             item.setText(status_display(r["status"]))
             item.setToolTip(" · ".join(filter(None, [r["status"], r.get("detail", "")])))
 
+    def _show_sending(self):
+        if self.worker and not getattr(self.worker, "is_running", True):
+            return   # đang dừng: on_stopping hiện trạng thái
+        text = f"Đang gửi... {self.progress.value()}/{self.progress.maximum()}"
+        if getattr(self, "next_in", 0) > 0:
+            text += f" · tin tiếp theo sau {self.next_in} giây"
+        self.status_label.setText(text)
+
+    def on_countdown(self, seconds):
+        self.next_in = seconds
+        self._show_sending()
+
+    def on_stopping(self, waiting):
+        self.status_label.setText(f"Đang dừng... chờ điện thoại báo kết quả {waiting} tin đã gửi "
+                                  "(gửi thành công / lỗi) rồi mới dừng hẳn")
+
     def on_sms_finished(self):
         self.send_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
+        self.delay.setEnabled(True)
         rows = self.worker.rows if self.worker else []
         stopped = bool(self.worker and not self.worker.is_running)
         counts = Counter(sent_label(r["status"]) for r in rows if r.get("status"))
@@ -1450,9 +1495,9 @@ class MainWindow(QMainWindow):
 
     def stop_sending(self):
         if self.worker:
-            self.worker.is_running = False
+            self.worker.is_running = False   # không gửi tin mới; số giây mở khóa khi dừng hẳn (on_sms_finished)
             self.stop_btn.setEnabled(False)
-            self.status_label.setText("Đang dừng... (chờ tin đang gửi xong)")
+            self.status_label.setText("Đang dừng... (chờ tin đang gửi xong và có kết quả)")
 
     def closeEvent(self, event):
         """Đóng tool khi đang gửi: hỏi lại, dừng luồng gửi và chờ nó thoát (tránh crash
@@ -1464,6 +1509,7 @@ class MainWindow(QMainWindow):
                 return
             self.closing = True
             self.worker.is_running = False
+            self.worker.abort = True   # thoát tool: không chờ kết quả tin cuối
             self.status_label.setText("Đang dừng gửi để thoát...")
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
