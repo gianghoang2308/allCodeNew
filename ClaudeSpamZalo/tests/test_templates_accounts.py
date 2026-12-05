@@ -166,3 +166,10 @@ def test_placeholder_name_keeps_real_name():
     acc2 = accounts.new_account("D")
     accounts.apply_profile(acc2, {"zalo_name": "Zalo (không rõ tên)", "uid": "", "name_known": False})
     assert acc2["zalo_name"] == "Zalo (không rõ tên)"
+
+
+def test_empty_uid_keeps_saved_uid():
+    acc = accounts.new_account("E")
+    accounts.apply_profile(acc, {"zalo_name": "Nguyễn Văn E", "uid": "555"})
+    accounts.apply_profile(acc, {"zalo_name": "Zalo (không rõ tên)", "uid": "", "name_known": False})
+    assert (acc["uid"], acc["zalo_name"]) == ("555", "Nguyễn Văn E")

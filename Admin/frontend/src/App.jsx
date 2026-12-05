@@ -9,6 +9,7 @@ import Admins from './pages/Admins.jsx'
 import ChangePassword from './pages/ChangePassword.jsx'
 import ForgotPassword from './pages/ForgotPassword.jsx'
 import ResetPassword from './pages/ResetPassword.jsx'
+import { UiHost, useTheme } from './ui.jsx'
 
 // Link trong email: <FRONTEND_URL>/#reset-password=<token>. Doc 1 lan roi xoa khoi thanh dia chi/lich su.
 function takeResetToken() {
@@ -34,6 +35,8 @@ export default function App() {
   const [resetToken, setResetToken] = useState(INITIAL_RESET_TOKEN)
   const [authView, setAuthView] = useState('login') // login | forgot
   const [notice, setNotice] = useState('')
+  const [menuOpen, setMenuOpen] = useState(false)   // menu trai tren dien thoai
+  const [theme, toggleTheme] = useTheme()
 
   const logout = () => {
     cacheClear()   // khong de du lieu khach hang cua phien nay lai cho nguoi dang nhap sau
@@ -87,18 +90,29 @@ export default function App() {
     ['password', 'Đổi mật khẩu'],
   ]
 
+  const current = tabs.find(([id]) => id === tab)?.[1]
+
   return (
     <div className="layout">
-      <aside className="sidebar">
+      <UiHost />
+      {/* Dien thoai: thanh tren cung + nut ☰ mo menu */}
+      <header className="topbar">
+        <button className="btn ghost icon" aria-label="Mở menu" onClick={() => setMenuOpen(true)}>☰</button>
+        <b>{current}</b>
+        <button className="btn ghost icon" aria-label="Đổi giao diện sáng / tối" onClick={toggleTheme}>{theme === 'dark' ? '☀' : '☾'}</button>
+      </header>
+      {menuOpen && <div className="scrim" onClick={() => setMenuOpen(false)} />}
+      <aside className={menuOpen ? 'sidebar open' : 'sidebar'}>
         <div className="brand">🔑 License Admin</div>
         <nav>
           {tabs.map(([id, label]) => (
-            <button key={id} className={tab === id ? 'nav active' : 'nav'} onClick={() => setTab(id)}>{label}</button>
+            <button key={id} className={tab === id ? 'nav active' : 'nav'} onClick={() => { setTab(id); setMenuOpen(false) }}>{label}</button>
           ))}
         </nav>
         <div className="me">
           <div><b>{me.username}</b></div>
           <div className="muted small">{me.is_superadmin ? 'Super Admin' : 'Admin'}</div>
+          <button className="btn ghost full theme-btn" onClick={toggleTheme}>{theme === 'dark' ? '☀ Giao diện sáng' : '☾ Giao diện tối'}</button>
           <button className="btn ghost full" onClick={logout}>Đăng xuất</button>
         </div>
       </aside>

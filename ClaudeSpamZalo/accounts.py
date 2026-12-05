@@ -114,7 +114,8 @@ def apply_profile(account: dict, info: dict) -> None:
     same_account = not uid or not account.get("uid") or account.get("uid") == uid
     if info.get("name_known", True) or not account.get("zalo_name") or not same_account:
         account["zalo_name"] = name
-    account["uid"] = uid
+    if uid:   # không đọc được uid lần này -> giữ uid cũ để vẫn phát hiện trùng tài khoản
+        account["uid"] = uid
     if info.get("avatar"):
         avatar_path(account).write_bytes(info["avatar"])
 

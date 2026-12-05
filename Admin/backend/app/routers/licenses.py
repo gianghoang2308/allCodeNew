@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, joinedload
 from .. import config
 from ..database import get_db
 from ..models import Admin, License, LicenseDevice, LicenseLog, User
-from ..schemas import LicenseCreate, LicenseOut, LicenseUpdate, LogOut, ReasonIn, RenewIn
+from ..schemas import LicenseCreate, LicenseOut, LicenseUpdate, LogOut, ReasonIn
 from ..security import generate_license_key, get_current_admin
 from .users import create_user
 
@@ -234,28 +234,15 @@ def create_licenses(body: LicenseCreate, db: Session = Depends(get_db), me: Admi
 @router.patch("/{license_id}", response_model=LicenseOut)
 def update_license(license_id: int, body: LicenseUpdate, db: Session = Depends(get_db),
                    _: Admin = Depends(get_current_admin)):
+    """Key tao ra the nao giu nguyen the do: khong doi goi / so tai khoan / han dung (khong co gia han).
+    Chi doi duoc khach hang va ghi chu."""
     lic = _get(db, license_id)
-    if body.plan is not None and body.plan != lic.plan:
-        if _single(lic):
-            raise HTTPException(400, f"Key {config.PRODUCTS[lic.product]} không có gói để đổi")
-        if body.plan == "lifetime" and not body.max_accounts:
-            raise HTTPException(400, "Nhập số tài khoản Zalo cho gói vĩnh viễn")
-        lic.plan = body.plan
-        # doi goi chi doi so tai khoan; han dung admin tu sua (o "Hết hạn") de khong mat ngay khach da tra
-        lic.max_accounts = config.PLANS[body.plan] or body.max_accounts
-    if body.max_accounts is not None and lic.plan == "lifetime":
-        lic.max_accounts = body.max_accounts
     if body.user_id is not None and body.user_id != lic.user_id:
         if db.get(User, body.user_id) is None:
             raise HTTPException(404, "Không tìm thấy khách hàng")
         lic.user_id = body.user_id
     if body.note is not None:
         lic.note = body.note
-    if body.clear_expiry:
-        lic.expires_at = None
-        lic.duration_days = None
-    elif body.expires_at is not None:
-        lic.expires_at = body.expires_at   # giu duration_days (goi da ban); nhan "Tự đặt" do duration_label tinh
     return _save(db, lic)
 
 
@@ -286,18 +273,6 @@ def revoke(license_id: int, body: ReasonIn, db: Session = Depends(get_db), me: A
         raise HTTPException(400, "Key đã bị thu hồi")
     lic.status = "revoked"
     lic.revoke_reason = (body.reason or "").strip() or f"Thu hồi bởi {me.username}"
-    return _save(db, lic)
-
-
-@router.post("/{license_id}/renew", response_model=LicenseOut)
-def renew(license_id: int, body: RenewIn, db: Session = Depends(get_db), _: Admin = Depends(get_current_admin)):
-    """Gia han: cong them so ngay tu han cu (hoac tu hom nay neu da het han)."""
-    lic = _get(db, license_id)
-    if lic.status == "revoked":
-        raise HTTPException(400, "Key đã bị thu hồi, không gia hạn được")
-    if lic.expires_at is None:
-        raise HTTPException(400, "Key vĩnh viễn, không cần gia hạn")
-    lic.expires_at = max(lic.expires_at, _now()) + timedelta(days=body.days)
     return _save(db, lic)
 
 

@@ -277,10 +277,10 @@ def test_corrupt_or_unreadable_cache():
 def test_describe_and_normalize():
     assert licensing.normalize_key("abcd efgh-ijkl_mnop") == KEY
     text = licensing.describe(dict(GOOD, customer_name="A"))
-    assert text.startswith("A · Gói BẠC") and "15 tài khoản" in text and "1/3 máy" in text
-    trial = licensing.describe(dict(GOOD, plan="trial", max_accounts=1))
-    assert trial.startswith("Gói DÙNG THỬ") and "tối đa 1 tài khoản" in trial
-    assert licensing.describe(dict(GOOD, plan="month6", max_accounts=15)).startswith("Gói 6 THÁNG")
+    assert text.startswith("A · Tối đa 15 tài khoản") and "1/3 máy" in text
+    # khong con ghi ten goi o bat ky goi nao
+    for plan in ("trial", "month6", "lifetime", "silver", "gold"):
+        assert "Gói" not in licensing.describe(dict(GOOD, plan=plan, max_accounts=1))
 
 
 def test_machine_id_ignores_mac_and_hostname(monkeypatch):

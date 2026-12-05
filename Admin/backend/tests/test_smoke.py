@@ -245,13 +245,6 @@ def test_create_zalo_lifetime_custom_accounts(client, auth):
     assert _create(client, auth, product="zalo", plan="lifetime", max_accounts=0).status_code == 422
     k = _create(client, auth, product="zalo", plan="lifetime", max_accounts=42, duration_days=30).json()[0]
     assert (k["plan"], k["max_accounts"], k["expires_at"], k["duration_label"]) == ("lifetime", 42, None, "Vĩnh viễn")
-    url = f"/api/licenses/{k['id']}"
-    assert client.patch(url, headers=auth, json={"max_accounts": 50}).json()["max_accounts"] == 50
-    # doi sang goi co dinh -> so tai khoan theo goi; khong phai lifetime thi bo qua max_accounts
-    r = client.patch(url, headers=auth, json={"plan": "month3", "max_accounts": 99}).json()
-    assert (r["plan"], r["max_accounts"]) == ("month3", 5)
-    assert client.patch(url, headers=auth, json={"plan": "lifetime"}).status_code == 400
-    assert client.patch(url, headers=auth, json={"plan": "lifetime", "max_accounts": 7}).json()["max_accounts"] == 7
 
 
 @pytest.mark.parametrize("product", SINGLE)
@@ -266,7 +259,7 @@ def test_create_single_machine_products(client, auth, product):
     assert r.status_code == 201, r.text
     k = r.json()[0]
     assert (k["product"], k["plan"], k["max_accounts"], k["max_devices"]) == (product, "standard", 1, 1)
-    assert client.patch(f"/api/licenses/{k['id']}", headers=auth, json={"plan": "gold"}).status_code == 400
+    assert client.patch(f"/api/licenses/{k['id']}", headers=auth, json={"plan": "gold"}).status_code == 422
 
 
 @pytest.mark.parametrize("body", [
@@ -317,36 +310,44 @@ def test_lock_unlock_revoke(client, auth):
     r = client.post(url + "/revoke", headers=auth, json={"reason": None})
     assert r.json()["status"] == "revoked" and r.json()["revoke_reason"] == "Thu hồi bởi admin"
     assert client.post(url + "/revoke", headers=auth, json={}).status_code == 400
-    assert client.post(url + "/renew", headers=auth, json={"days": 30}).status_code == 400
 
 
-def test_update_and_renew(client, auth):
-    k = _create(client, auth, product="zalo", plan="basic").json()[0]
+@pytest.mark.parametrize("change", [
+    {"plan": "gold"}, {"max_accounts": 50}, {"expires_at": "2030-01-01T00:00:00Z"}, {"clear_expiry": True},
+])
+def test_key_terms_are_fixed(client, auth, change):
+    """Key tao ra the nao giu nguyen the do: khong doi goi / so TK / han, khong gia han."""
+    k = _create(client, auth, product="zalo", plan="month1").json()[0]
     url = f"/api/licenses/{k['id']}"
-    assert client.post(url + "/renew", headers=auth, json={"days": 30}).status_code == 400   # vinh vien
-    exp = datetime.now(timezone.utc) + timedelta(days=10)
-    r = client.patch(url, headers=auth, json={"plan": "gold", "note": "vip", "expires_at": exp.isoformat()})
-    assert r.status_code == 200, r.text
-    assert (r.json()["plan"], r.json()["max_accounts"], r.json()["note"]) == ("gold", 20, "vip")
-    r = client.post(url + "/renew", headers=auth, json={"days": 90})
-    assert r.status_code == 200, r.text
-    new_exp = datetime.fromisoformat(r.json()["expires_at"])
-    assert abs((new_exp - exp) - timedelta(days=90)) < timedelta(seconds=2)
-    assert client.post(url + "/renew", headers=auth, json={"days": 7}).status_code == 422
-    assert client.patch(url, headers=auth, json={"clear_expiry": True}).json()["expires_at"] is None
+    assert client.patch(url, headers=auth, json=change).status_code == 422
+    assert client.post(url + "/renew", headers=auth, json={"days": 30}).status_code in (404, 405)
+    after = client.get("/api/licenses", headers=auth).json()[0]
+    assert {f: after[f] for f in ("plan", "max_accounts", "expires_at", "duration_days")} ==         {f: k[f] for f in ("plan", "max_accounts", "expires_at", "duration_days")}
+
+
+def test_update_customer_and_note(client, auth):
+    k = _create(client, auth, product="zalo", plan="month1").json()[0]
+    url = f"/api/licenses/{k['id']}"
+    r = client.patch(url, headers=auth, json={"note": "vip"})
+    assert r.status_code == 200 and r.json()["note"] == "vip" and r.json()["expires_at"] == k["expires_at"]
     assert client.patch(url, headers=auth, json={"user_id": 999}).status_code == 404
 
 
-def test_renew_expired_counts_from_now(client, auth):
-    k = _create(client, auth, product="sms").json()[0]
-    url = f"/api/licenses/{k['id']}"
-    past = datetime.now(timezone.utc) - timedelta(days=5)
-    client.patch(url, headers=auth, json={"expires_at": past.isoformat()})
+def _set_expiry(license_id, expires_at, duration_days=...):
+    """Dat han thang trong DB (API khong con cho doi han) - mo phong key cu / key het han."""
+    from app.models import License
+    with SessionLocal() as db:
+        lic = db.get(License, license_id)
+        lic.expires_at = expires_at
+        if duration_days is not ...:
+            lic.duration_days = duration_days
+        db.commit()
+
+
+def test_expired_filter(client, auth):
+    k = _create(client, auth, product="sms", duration_days=30).json()[0]
+    _set_expiry(k["id"], datetime.now(timezone.utc) - timedelta(days=5))
     assert len(client.get("/api/licenses?status=expired", headers=auth).json()) == 1
-    r = client.post(url + "/renew", headers=auth, json={"days": 30})
-    assert r.status_code == 200, r.text
-    new_exp = datetime.fromisoformat(r.json()["expires_at"])
-    assert abs(new_exp - (datetime.now(timezone.utc) + timedelta(days=30))) < timedelta(seconds=5)
 
 
 def _add_device(license_id, machine_id="machine-0001", bind=False):
@@ -482,13 +483,11 @@ def test_export_duration_column(client, auth):
     pkg_edited = _create(client, auth, product="zalo", plan="basic", duration_days=30).json()[0]
     to_perm = _create(client, auth, product="zalo", plan="basic", duration_days=90).json()[0]
     exp = datetime.now(timezone.utc) + timedelta(days=365)
-    for k in (edited, pkg_edited):
-        r = client.patch(f"/api/licenses/{k['id']}", headers=auth, json={"expires_at": exp.isoformat()})
-        assert r.status_code == 200 and r.json()["duration_label"] == "Tự đặt", r.text
+    for k in (edited, pkg_edited):   # key sua han truoc khi khoa sua han
+        _set_expiry(k["id"], exp)
     r = client.patch(f"/api/licenses/{monthly['id']}", headers=auth, json={"note": "chi sua ghi chu"})
     assert r.json()["duration_days"] == 30   # khong gui han moi -> giu goi
-    r = client.patch(f"/api/licenses/{to_perm['id']}", headers=auth, json={"clear_expiry": True})
-    assert r.json()["duration_days"] is None and r.json()["expires_at"] is None
+    _set_expiry(to_perm["id"], None, None)
     r = client.get("/api/licenses/export", headers=auth)
     assert r.status_code == 200
     rows = {row[0]: row for row in csv.reader(io.StringIO(r.text.lstrip("﻿")))}
@@ -502,14 +501,10 @@ def test_export_duration_column(client, auth):
     assert labels[perm["license_key"]] == "Vĩnh viễn"
 
 
-def test_duration_label_renew_and_legacy(client, auth):
-    """Gia hạn -> "Tự đặt". Key sửa ngày trước khi có quy tắc (còn duration_days nhưng hạn lệch gói) -> "Tự đặt"."""
+def test_duration_label_legacy(client, auth):
+    """Key sửa ngày / gia hạn từ trước (còn duration_days nhưng hạn lệch gói) -> "Tự đặt"."""
     from app.models import License
     from app.routers.licenses import duration_label
-    k = _create(client, auth, product="zalo", plan="basic", duration_days=30).json()[0]
-    r = client.post(f"/api/licenses/{k['id']}/renew", headers=auth, json={"days": 365})
-    assert r.status_code == 200 and r.json()["duration_label"] == "Tự đặt", r.text
-    assert r.json()["duration_days"] == 30   # vẫn giữ gói đã bán
     now = datetime.now(timezone.utc)
     legacy = License(duration_days=30, created_at=now, expires_at=now + timedelta(days=400))
     assert duration_label(legacy) == "Tự đặt"

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, fmtDate } from '../api.js'
 import Modal from '../Modal.jsx'
+import { ask, Menu, notify } from '../ui.jsx'
 import { contactErrors, normalizePhone } from '../validate.js'
 import { cacheGet, cacheSet, useAutoLoad, useRefreshOnShow } from '../hooks.js'
 
@@ -25,13 +26,16 @@ export default function Customers({ active = true, onShowKeys }) {
   useAutoLoad(load, [filters], filters.search)
   useRefreshOnShow(active, load)
 
-  const act = async (fn, confirmMsg) => {
-    if (confirmMsg && !confirm(confirmMsg)) return
+  // confirmMsg: hoi truoc (hop xac nhan); okMsg: thong bao goc man hinh khi xong
+  const act = async (fn, confirmMsg, okMsg = 'Đã cập nhật') => {
+    const verb = confirmMsg?.match(/^(Xóa|Thu hồi|Gỡ|Khóa|Mở khóa)/)?.[1]   // nut xac nhan ghi dung viec se lam
+    if (confirmMsg && !(await ask(confirmMsg, { danger: !!verb && verb !== 'Mở khóa', okText: verb || 'Đồng ý' }))) return
     try {
       await fn()
+      notify.ok(okMsg)
       load()
     } catch (err) {
-      alert(err.message)
+      notify.error(err.message)
     }
   }
 
@@ -55,7 +59,7 @@ export default function Customers({ active = true, onShowKeys }) {
       {error && <div className="error">{error}</div>}
 
       <div className="card table-wrap">
-        <table>
+        <table className="cards-mobile">
           <thead>
             <tr><th>Khách hàng</th><th>Liên hệ</th><th>Trạng thái</th><th>Key</th><th>Ngày tạo</th><th></th></tr>
           </thead>
@@ -64,34 +68,39 @@ export default function Customers({ active = true, onShowKeys }) {
             {rows?.length === 0 && <tr><td colSpan={6} className="muted center-text">Chưa có khách hàng</td></tr>}
             {rows?.map((u) => (
               <tr key={u.id}>
-                <td>
+                <td className="card-title">
                   <div><b>{u.full_name}</b> {u.is_test && <span className="badge test">TEST</span>}</div>
                   {u.note && <div className="muted small ellipsis" title={u.note}>{u.note}</div>}
                 </td>
-                <td className="small">
+                <td className="small" data-label="Liên hệ">
                   <div>{u.phone || <span className="muted">—</span>}</div>
                   <div className="muted">{u.email}</div>
                 </td>
-                <td>
+                <td data-label="Trạng thái">
                   {u.status === 'active'
                     ? <span className="badge st-active">Hoạt động</span>
                     : <span className="badge st-revoked">Đang khóa</span>}
                 </td>
-                <td>
+                <td data-label="Key">
                   <button className="btn sm link" onClick={() => onShowKeys(u)}>
                     {u.license_count} key{u.license_count ? ` (${u.active_license_count} hoạt động)` : ''}
                   </button>
                 </td>
-                <td className="small">{fmtDate(u.created_at)}</td>
+                <td className="small" data-label="Ngày tạo">{fmtDate(u.created_at)}</td>
                 <td className="actions">
-                  <button className="btn sm" onClick={() => setEditing(u)}>Sửa</button>
-                  {u.status === 'active'
-                    ? <button className="btn sm warn" onClick={() => act(() => api.patch(`/api/users/${u.id}`, { status: 'blocked' }),
-                        `Khóa khách hàng ${u.full_name}? Tất cả key của khách sẽ không dùng được cho tới khi mở khóa.`)}>Khóa</button>
-                    : <button className="btn sm ok" onClick={() => act(() => api.patch(`/api/users/${u.id}`, { status: 'active' }))}>Mở khóa</button>}
-                  <button className="btn sm danger" disabled={u.license_count > 0}
-                    title={u.license_count > 0 ? 'Khách còn key — xóa hoặc chuyển key trước' : 'Xóa khách hàng'}
-                    onClick={() => act(() => api.del(`/api/users/${u.id}`), `Xóa khách hàng ${u.full_name}?`)}>Xóa</button>
+                  <div className="actions-row">
+                    <button className="btn sm" onClick={() => setEditing(u)}>Sửa</button>
+                    <Menu items={[
+                      { label: 'Khóa khách hàng', tone: 'warn', hidden: u.status !== 'active',
+                        onClick: () => act(() => api.patch(`/api/users/${u.id}`, { status: 'blocked' }),
+                          `Khóa khách hàng ${u.full_name}? Tất cả key của khách sẽ không dùng được cho tới khi mở khóa.`, 'Đã khóa khách hàng') },
+                      { label: 'Mở khóa', tone: 'ok', hidden: u.status === 'active',
+                        onClick: () => act(() => api.patch(`/api/users/${u.id}`, { status: 'active' }), null, 'Đã mở khóa khách hàng') },
+                      { label: 'Xóa khách hàng', tone: 'danger', disabled: u.license_count > 0,
+                        title: u.license_count > 0 ? 'Khách còn key — xóa hoặc chuyển key trước' : '',
+                        onClick: () => act(() => api.del(`/api/users/${u.id}`), `Xóa khách hàng ${u.full_name}?`, 'Đã xóa khách hàng') },
+                    ]} />
+                  </div>
                 </td>
               </tr>
             ))}
@@ -99,7 +108,7 @@ export default function Customers({ active = true, onShowKeys }) {
         </table>
       </div>
 
-      {editing && <UserModal user={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
+      {editing && <UserModal user={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); notify.ok('Đã lưu khách hàng'); load() }} />}
     </>
   )
 }

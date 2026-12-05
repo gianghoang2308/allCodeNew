@@ -701,7 +701,10 @@ class AccountTab(ctk.CTkFrame):
     def stop_sending(self):
         if self.sender:
             self.sender.stop()   # tin đang gửi dở được gửi xong và báo thành công / lỗi rồi mới dừng hẳn
-            self._status("Đang dừng... (chờ tin đang gửi xong và có kết quả)", COLOR_WARN)
+            if self.sender.logged_in:
+                self._status("Đang dừng... (chờ tin đang gửi xong và có kết quả)", COLOR_WARN)
+            else:   # còn đang mở Zalo / chờ quét QR -> chưa có tin nào đang gửi
+                self._status("Đang dừng...", COLOR_WARN)
             return
         if self.logging_in:
             self._login_cancel.set()   # hủy lúc đang chờ tới lượt mở QR hoặc đang chờ quét QR
@@ -1103,7 +1106,7 @@ class LicenseWindow(ctk.CTk):
 class ZaloSenderApp(ctk.CTk):
     def __init__(self, license_info: dict):
         super().__init__()
-        self.title(f"Zalo Sender - Pro Connect  |  Gói {licensing.PLAN_LABELS.get(license_info['plan'], '').upper()}")
+        self.title("Zalo Sender - Pro Connect")
         self.geometry("1680x800")
         self.minsize(1450, 680)
 
@@ -1158,9 +1161,8 @@ class ZaloSenderApp(ctk.CTk):
         self.lbl_license.configure(text=text)
 
     def limit_message(self) -> str:
-        plan = licensing.PLAN_LABELS.get(self.license_info["plan"], "").upper()
-        return (f"Gói {plan} chỉ cho phép dùng {self.max_accounts} tài khoản Zalo đầu tiên trong danh sách.\n"
-                "Nâng cấp gói hoặc xóa bớt tài khoản để dùng tài khoản này.")
+        return (f"Key bản quyền chỉ cho phép dùng {self.max_accounts} tài khoản Zalo đầu tiên trong danh sách.\n"
+                "Xóa bớt tài khoản để dùng tài khoản này.")
 
     def _recheck_license(self):
         def worker():
@@ -1402,8 +1404,7 @@ class ZaloSenderApp(ctk.CTk):
 
     def add_account(self):
         if len(self.accounts) >= self.max_accounts:
-            plan = licensing.PLAN_LABELS.get(self.license_info["plan"], "").upper()
-            messagebox.showwarning("Bản quyền", f"Gói {plan} tối đa {self.max_accounts} tài khoản Zalo.\n"
+            messagebox.showwarning("Bản quyền", f"Key bản quyền tối đa {self.max_accounts} tài khoản Zalo.\n"
                                                 "Mua thêm key để mở khóa.")
             return
         name = self._ask_name("Thêm tài khoản", f"Tài khoản {len(self.accounts) + 1}")

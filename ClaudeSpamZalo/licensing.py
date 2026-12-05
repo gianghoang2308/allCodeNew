@@ -230,13 +230,12 @@ def check_saved() -> dict | None:
 
 
 def describe(info: dict) -> str:
-    """Dòng thông báo gói đang dùng, ví dụ: Gói BẠC — tối đa 15 tài khoản Zalo — hết hạn 30/11/2026."""
-    plan = PLAN_LABELS.get(info["plan"], info["plan"]).upper()
+    """Dòng thông tin bản quyền (không ghi tên gói), ví dụ: tối đa 15 tài khoản Zalo — hết hạn 30/11/2026 10:00."""
     if info.get("expires_at"):
         expiry = "hết hạn " + datetime.fromisoformat(info["expires_at"]).strftime("%d/%m/%Y %H:%M")
     else:
         expiry = "vĩnh viễn"
-    text = f"Gói {plan} — tối đa {info['max_accounts']} tài khoản Zalo — {expiry}"
+    text = f"Tối đa {info['max_accounts']} tài khoản Zalo — {expiry}"
     if info.get("max_machines"):
         text += f" — {info['machines_used']}/{info['max_machines']} máy đăng nhập"
     if info.get("customer_name"):

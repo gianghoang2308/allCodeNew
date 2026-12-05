@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, fmtDate } from '../api.js'
 import Modal from '../Modal.jsx'
+import { ask, Menu, notify } from '../ui.jsx'
 import { cacheGet, cacheSet, useRefreshOnShow } from '../hooks.js'
 import PasswordInput from '../PasswordInput.jsx'
 import PasswordRules, { passwordValid } from '../PasswordRules.jsx'
@@ -32,13 +33,16 @@ export default function Admins({ me, active = true }) {
     }
   }
 
-  const act = async (fn, confirmMsg) => {
-    if (confirmMsg && !confirm(confirmMsg)) return
+  // confirmMsg: hoi truoc (hop xac nhan); okMsg: thong bao goc man hinh khi xong
+  const act = async (fn, confirmMsg, okMsg = 'Đã cập nhật') => {
+    const verb = confirmMsg?.match(/^(Xóa|Thu hồi|Gỡ|Khóa|Mở khóa)/)?.[1]   // nut xac nhan ghi dung viec se lam
+    if (confirmMsg && !(await ask(confirmMsg, { danger: !!verb && verb !== 'Mở khóa', okText: verb || 'Đồng ý' }))) return
     try {
       await fn()
+      notify.ok(okMsg)
       load()
     } catch (err) {
-      alert(err.message)
+      notify.error(err.message)
     }
   }
 
@@ -93,19 +97,20 @@ export default function Admins({ me, active = true }) {
                 <td className="small">{fmtDate(a.last_login_at) || '—'}</td>
                 <td className="small">{fmtDate(a.password_changed_at) || '—'}</td>
                 <td className="actions">
-                  <button className="btn sm" onClick={() => setEditing(a)}>Sửa</button>
-                  {a.id !== me.id && (
-                    <>
-                      <button className="btn sm" onClick={() => setResetting(a)}>Đặt lại MK</button>
-                      <button className="btn sm" onClick={() => act(() => api.patch(`/api/admins/${a.id}`, { is_superadmin: !a.is_superadmin }))}>
-                        {a.is_superadmin ? 'Hạ quyền' : 'Nâng Super'}
-                      </button>
-                      <button className="btn sm warn" onClick={() => act(() => api.patch(`/api/admins/${a.id}`, { is_active: !a.is_active }))}>
-                        {a.is_active ? 'Khóa' : 'Mở khóa'}
-                      </button>
-                      <button className="btn sm danger" onClick={() => act(() => api.del(`/api/admins/${a.id}`), `Xóa admin ${a.username}?`)}>Xóa</button>
-                    </>
-                  )}
+                  <div className="actions-row">
+                    <button className="btn sm" onClick={() => setEditing(a)}>Sửa</button>
+                    {a.id !== me.id && (
+                      <Menu items={[
+                        { label: 'Đặt lại mật khẩu', onClick: () => setResetting(a) },
+                        { label: a.is_superadmin ? 'Hạ quyền về Admin' : 'Nâng lên Super Admin',
+                          onClick: () => act(() => api.patch(`/api/admins/${a.id}`, { is_superadmin: !a.is_superadmin }), null, 'Đã đổi quyền') },
+                        { label: a.is_active ? 'Khóa admin' : 'Mở khóa admin', tone: a.is_active ? 'warn' : 'ok',
+                          onClick: () => act(() => api.patch(`/api/admins/${a.id}`, { is_active: !a.is_active }), null, a.is_active ? 'Đã khóa admin' : 'Đã mở khóa admin') },
+                        { label: 'Xóa admin', tone: 'danger',
+                          onClick: () => act(() => api.del(`/api/admins/${a.id}`), `Xóa admin ${a.username}?`, 'Đã xóa admin') },
+                      ]} />
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
@@ -113,8 +118,8 @@ export default function Admins({ me, active = true }) {
         </table>
       </div>
 
-      {editing && <EditModal admin={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
-      {resetting && <ResetModal admin={resetting} onClose={() => setResetting(null)} onSaved={() => { setResetting(null); load() }} />}
+      {editing && <EditModal admin={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); notify.ok('Đã lưu admin'); load() }} />}
+      {resetting && <ResetModal admin={resetting} onClose={() => setResetting(null)} onSaved={() => { setResetting(null); notify.ok('Đã đặt lại mật khẩu'); load() }} />}
     </>
   )
 }

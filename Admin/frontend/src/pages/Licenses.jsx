@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { cacheGet, cacheSet, useAutoLoad, useRefreshOnShow } from '../hooks.js'
 import {
-  api, copy, daysLeft, DURATIONS, EVENT_LABEL, fmtDate, fromLocalInput, isSingleMachine, LEGACY_PLANS, PLAN_LABEL, PLANS,
-  PRODUCT_LABEL, PRODUCTS, toLocalInput,
+  api, copy, DURATIONS, EVENT_LABEL, fmtDate, isSingleMachine, LEGACY_PLANS, PLAN_LABEL, PLANS,
+  PRODUCT_LABEL, PRODUCTS,
 } from '../api.js'
 import Modal from '../Modal.jsx'
+import { ask, Menu, notify } from '../ui.jsx'
 import { contactErrors, normalizePhone } from '../validate.js'
 
 function licenseState(l) {
@@ -15,15 +16,48 @@ function licenseState(l) {
   return ['active', 'Đang dùng']
 }
 
+// 1 dong ho chung cho moi o dem nguoc (khong tao 1 setInterval cho moi dong)
+const tickers = new Set()
+let tickTimer = null
+function useNow() {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    tickers.add(setNow)
+    if (!tickTimer) tickTimer = setInterval(() => { const t = Date.now(); tickers.forEach((f) => f(t)) }, 1000)
+    return () => {
+      tickers.delete(setNow)
+      if (!tickers.size) { clearInterval(tickTimer); tickTimer = null }
+    }
+  }, [])
+  return now
+}
+
+const pad = (n) => String(n).padStart(2, '0')
+
+// "còn 29 ngày 23 giờ 59 phút 08 giây" -> "đã hết hạn"
+function Countdown({ to }) {
+  const now = useNow()
+  const ms = new Date(to) - now
+  if (ms <= 0) return <span className="text-red">đã hết hạn</span>
+  const s = Math.floor(ms / 1000)
+  const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60
+  const tone = ms <= 86400000 ? 'text-red' : ms <= 7 * 86400000 ? 'text-amber' : 'muted'
+  return (
+    <span className={`countdown ${tone}`}>
+      {d > 0 && <span>còn {d} ngày</span>}<span>{d > 0 ? '' : 'còn '}{pad(h)} giờ {pad(m)} phút {pad(s % 60)} giây</span>
+    </span>
+  )
+}
+
 function Expiry({ l }) {
   if (!l.expires_at) return <span>Vĩnh viễn</span>
-  const left = daysLeft(l.expires_at)
   return (
     <>
       <div>{fmtDate(l.expires_at)}</div>
-      <div className={`small ${left <= 0 ? 'text-red' : left <= 7 ? 'text-amber' : 'muted'}`}>
-        {left > 0 ? `còn ${left} ngày` : 'đã hết hạn'}{l.duration_label === 'Tự đặt' ? ' · tự đặt hạn' : l.duration_label ? ` · gói ${l.duration_label}` : ''}
-      </div>
+      <div className="small"><Countdown to={l.expires_at} /></div>
+      {l.duration_label && l.duration_label !== 'Vĩnh viễn' && (
+        <div className="small muted">{l.duration_label === 'Tự đặt' ? 'tự đặt hạn' : `gói ${l.duration_label}`}</div>
+      )}
     </>
   )
 }
@@ -97,17 +131,20 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
 
   useAutoLoad(load, [filters, userFilter, product], filters.search)
 
-  const act = async (fn, confirmMsg) => {
-    if (confirmMsg && !confirm(confirmMsg)) return
+  // confirmMsg: hoi truoc (hop xac nhan); okMsg: thong bao goc man hinh khi xong
+  const act = async (fn, confirmMsg, okMsg = 'Đã cập nhật') => {
+    const verb = confirmMsg?.match(/^(Xóa|Thu hồi|Gỡ|Khóa|Mở khóa)/)?.[1]   // nut xac nhan ghi dung viec se lam
+    if (confirmMsg && !(await ask(confirmMsg, { danger: !!verb && verb !== 'Mở khóa', okText: verb || 'Đồng ý' }))) return
     try {
       await fn()
+      notify.ok(okMsg)
       load()
     } catch (err) {
-      alert(err.message)
+      notify.error(err.message)
     }
   }
   const open = (type, license) => setModal({ type, license })
-  const done = () => { setModal(null); load() }
+  const done = (msg = 'Đã lưu') => { setModal(null); notify.ok(msg); load() }
 
   return (
     <>
@@ -129,25 +166,37 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
           {isSingleMachine(product)
             ? <>Key {PRODUCT_LABEL[product]}: chỉ kích hoạt trên <b>1 máy</b>, máy đầu tiên được gắn cố định — sang máy khác phải mua key mới. Admin gỡ gắn máy được khi cần (vd khách cài lại Windows / đổi điện thoại).
               {product !== 'zalo' && <> Key máy tính chỉ dùng trên máy tính, key điện thoại chỉ dùng trong app điện thoại — <b>không dùng lẫn</b>.</>}</>
-            : <>Key Zalo: gói Basic / Đồng / Bạc / Vàng, tối đa 3 máy — khách đăng xuất trong tool để chuyển máy.</>}
+            : <>Key Zalo: gói Dùng thử / 1 tháng / 3 tháng / 6 tháng / 1 năm / Vĩnh viễn, tối đa 3 máy — khách đăng xuất trong tool để chuyển máy.</>}
         </div>
         <div className="row">
-          <button className="btn ghost" onClick={() => api.download(`/api/licenses/export?${qs()}`, `licenses_${product}.csv`).catch((e) => alert(e.message))}>Xuất CSV</button>
+          <button className="btn ghost" onClick={() => api.download(`/api/licenses/export?${qs()}`, `licenses_${product}.csv`).catch((e) => notify.error(e.message))}>Xuất CSV</button>
           <button className="btn primary" onClick={() => open('create')}>+ Tạo key {PRODUCT_LABEL[product]}</button>
         </div>
       </div>
 
       {stats && (
-        <div className="stats">
-          <Stat label="Tổng key" value={stats.total} />
-          <Stat label="Còn hiệu lực" value={stats.active} tone="green" />
-          <Stat label="Chưa kích hoạt" value={stats.unused} tone="blue" />
-          <Stat label="Hết hạn" value={stats.expired} tone="amber" />
-          <Stat label="Đang khóa" value={stats.locked} tone="purple" />
-          <Stat label="Thu hồi" value={stats.revoked} tone="red" />
+        <div className="kpis">
+          {/* bam vao so lieu trang thai = loc danh sach theo trang thai do */}
+          <Stat label="Tổng key" value={stats.total} active={!filters.status} onClick={() => setFilters({ ...filters, status: '' })} />
+          <Stat label="Còn hiệu lực" value={stats.active} tone="green" active={filters.status === 'active'} onClick={() => setFilters({ ...filters, status: 'active' })} />
+          <Stat label="Chưa kích hoạt" value={stats.unused} tone="blue" active={filters.status === 'unused'} onClick={() => setFilters({ ...filters, status: 'unused' })} />
+          <Stat label="Hết hạn" value={stats.expired} tone="amber" active={filters.status === 'expired'} onClick={() => setFilters({ ...filters, status: 'expired' })} />
+          <Stat label="Đang khóa" value={stats.locked} tone="purple" active={filters.status === 'locked'} onClick={() => setFilters({ ...filters, status: 'locked' })} />
+          <Stat label="Thu hồi" value={stats.revoked} tone="red" active={filters.status === 'revoked'} onClick={() => setFilters({ ...filters, status: 'revoked' })} />
           <Stat label="Máy đang dùng" value={stats.devices} />
-          {product === 'zalo' && (
-            <Stat label="Thử / 1T / 3T / 6T / 1N / VV" value={PLANS.map(([p]) => stats.by_plan[p] ?? 0).join(' / ')} />
+        </div>
+      )}
+      {stats && product === 'zalo' && (
+        <div className="plan-strip">
+          <span className="muted small">Theo gói:</span>
+          {PLANS.map(([p]) => (
+            <button key={p} className={`plan-pill badge plan-${p} ${filters.plan === p ? 'on' : ''}`}
+              onClick={() => setFilters({ ...filters, plan: filters.plan === p ? '' : p })}>
+              {PLAN_LABEL[p]} <b>{stats.by_plan[p] ?? 0}</b>
+            </button>
+          ))}
+          {LEGACY_PLANS.some(([p]) => stats.by_plan[p]) && (
+            <span className="plan-pill badge plan-basic">Gói cũ <b>{LEGACY_PLANS.reduce((n, [p]) => n + (stats.by_plan[p] ?? 0), 0)}</b></span>
           )}
         </div>
       )}
@@ -177,7 +226,7 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
       {error && <div className="error">{error}</div>}
 
       <div className="card table-wrap">
-        <table>
+        <table className="cards-mobile">
           <thead>
             <tr>
               <th>Key</th><th>Gói</th><th>Khách hàng</th><th>Trạng thái</th><th>Hết hạn</th>
@@ -193,27 +242,27 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
               const single = isSingleMachine(l.product)
               return (
                 <tr key={l.id} className={l.status === 'revoked' ? 'dim' : ''}>
-                  <td>
-                    <code className="key" title="Bấm để copy" onClick={() => copy(l.license_key)}>{l.license_key}</code>
+                  <td className="card-title">
+                    <code className="key" title="Bấm để copy" onClick={() => { copy(l.license_key); notify.ok('Đã copy key') }}>{l.license_key}</code>
                     {l.is_test && <span className="badge test">TEST</span>}
                     {l.note && <div className="muted small ellipsis" title={l.note}>{l.note}</div>}
                   </td>
-                  <td className="nowrap">
+                  <td className="nowrap" data-label="Gói">
                     <ProductBadge product={l.product} />{' '}
                     {single
                       ? <span className="muted small">1 máy cố định</span>
                       : <><span className={`badge plan-${l.plan}`}>{PLAN_LABEL[l.plan]}</span> <span className="muted small">{l.max_accounts} TK</span></>}
                   </td>
-                  <td>
+                  <td data-label="Khách hàng">
                     <div>{l.user.full_name} {l.user.status === 'blocked' && <span className="badge st-revoked">Khách bị khóa</span>}</div>
                     <div className="muted small">{[l.user.phone, l.user.email].filter(Boolean).join(' · ')}</div>
                   </td>
-                  <td>
+                  <td data-label="Trạng thái">
                     <span className={`badge st-${cls}`}>{label}</span>
                     {reason && <div className="muted small ellipsis" title={reason}>{reason}</div>}
                   </td>
-                  <td className="nowrap"><Expiry l={l} /></td>
-                  <td>
+                  <td className="nowrap" data-label="Hết hạn"><Expiry l={l} /></td>
+                  <td data-label="Máy">
                     <div className="muted small">
                       {single
                         ? (l.bound_machine_id ? <span title={`Gắn từ ${fmtDate(l.bound_at)}\nMã máy: ${l.bound_machine_id}`}>🔒 Gắn cố định 1 máy</span> : 'Chưa kích hoạt · 1 máy')
@@ -235,22 +284,28 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
                       <button className="btn xs ghost" onClick={() => act(() => api.post(`/api/licenses/${l.id}/unbind`), `Gỡ gắn máy khỏi key ${l.license_key}? Key sẽ kích hoạt được trên 1 máy mới.`)}>Gỡ gắn máy</button>
                     )}
                   </td>
-                  <td className="small">
+                  <td className="small" data-label="Tạo bởi">
                     <div>{l.created_by_username || '—'}</div>
                     <div className="muted">{fmtDate(l.created_at)}</div>
                   </td>
                   <td className="actions">
-                    <button className="btn sm" onClick={() => open('logs', l)}>Lịch sử</button>
-                    {l.status !== 'revoked' && <button className="btn sm" onClick={() => open('edit', l)}>Sửa</button>}
-                    {l.status !== 'revoked' && l.expires_at && <button className="btn sm" onClick={() => open('renew', l)}>Gia hạn</button>}
-                    {l.status === 'active' && <button className="btn sm warn" onClick={() => open('lock', l)}>Khóa</button>}
-                    {l.status === 'locked' && <button className="btn sm ok" onClick={() => act(() => api.post(`/api/licenses/${l.id}/unlock`), `Mở khóa key ${l.license_key}?`)}>Mở khóa</button>}
-                    {!single && l.devices.length > 1 && (
-                      <button className="btn sm" onClick={() => act(() => api.post(`/api/licenses/${l.id}/reset-devices`), `Gỡ TẤT CẢ ${l.devices.length} máy khỏi key?`)}>Reset máy</button>
-                    )}
-                    {l.status !== 'revoked' && <button className="btn sm danger" onClick={() => open('revoke', l)}>Thu hồi</button>}
-                    <button className="btn sm danger" title="Xóa hẳn key (lịch sử vẫn giữ)"
-                      onClick={() => act(() => api.del(`/api/licenses/${l.id}`), `Xóa vĩnh viễn key ${l.license_key}? Không thể hoàn tác.`)}>Xóa</button>
+                    <div className="actions-row">
+                      {l.status !== 'revoked'
+                        ? <button className="btn sm" onClick={() => open('edit', l)}>Sửa</button>
+                        : <button className="btn sm" onClick={() => open('logs', l)}>Lịch sử</button>}
+                      <Menu items={[
+                        { label: 'Lịch sử', hidden: l.status === 'revoked', onClick: () => open('logs', l) },
+                        { label: 'Copy key', onClick: () => { copy(l.license_key); notify.ok('Đã copy key') } },
+                        { label: 'Khóa key', tone: 'warn', hidden: l.status !== 'active', onClick: () => open('lock', l) },
+                        { label: 'Mở khóa key', tone: 'ok', hidden: l.status !== 'locked',
+                          onClick: () => act(() => api.post(`/api/licenses/${l.id}/unlock`), `Mở khóa key ${l.license_key}?`, 'Đã mở khóa key') },
+                        { label: `Gỡ tất cả ${l.devices.length} máy`, hidden: single || l.devices.length < 2,
+                          onClick: () => act(() => api.post(`/api/licenses/${l.id}/reset-devices`), `Gỡ TẤT CẢ ${l.devices.length} máy khỏi key?`, 'Đã gỡ tất cả máy') },
+                        { label: 'Thu hồi key', tone: 'danger', hidden: l.status === 'revoked', onClick: () => open('revoke', l) },
+                        { label: 'Xóa key', tone: 'danger', title: 'Xóa hẳn key (lịch sử vẫn giữ)',
+                          onClick: () => act(() => api.del(`/api/licenses/${l.id}`), `Xóa vĩnh viễn key ${l.license_key}? Không thể hoàn tác.`, 'Đã xóa key') },
+                      ]} />
+                    </div>
                   </td>
                 </tr>
               )
@@ -260,24 +315,24 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
       </div>
 
       {modal?.type === 'create' && (
-        <CreateModal defaultUser={userFilter} product={product} onClose={() => setModal(null)} onCreated={(list) => { setCreated(list); done() }} />
+        <CreateModal defaultUser={userFilter} product={product} onClose={() => setModal(null)} onCreated={(list) => { setCreated(list); done(`Đã tạo ${list.length} key`) }} />
       )}
       {modal?.type === 'edit' && <EditModal license={modal.license} onClose={() => setModal(null)} onSaved={done} />}
-      {modal?.type === 'renew' && <RenewModal license={modal.license} onClose={() => setModal(null)} onSaved={done} />}
-      {modal?.type === 'lock' && <ReasonModal kind="lock" license={modal.license} onClose={() => setModal(null)} onSaved={done} />}
-      {modal?.type === 'revoke' && <ReasonModal kind="revoke" license={modal.license} onClose={() => setModal(null)} onSaved={done} />}
+      {modal?.type === 'lock' && <ReasonModal kind="lock" license={modal.license} onClose={() => setModal(null)} onSaved={() => done('Đã khóa key')} />}
+      {modal?.type === 'revoke' && <ReasonModal kind="revoke" license={modal.license} onClose={() => setModal(null)} onSaved={() => done('Đã thu hồi key')} />}
       {modal?.type === 'logs' && <LogsModal license={modal.license} onClose={() => setModal(null)} />}
       {created && <CreatedModal keys={created} onClose={() => setCreated(null)} />}
     </>
   )
 }
 
-function Stat({ label, value, tone }) {
+function Stat({ label, value, tone, active, onClick }) {
+  const Tag = onClick ? 'button' : 'div'
   return (
-    <div className={`stat ${tone || ''}`}>
-      <div className="stat-value">{value}</div>
-      <div className="muted small">{label}</div>
-    </div>
+    <Tag className={`kpi ${tone || ''} ${active ? 'on' : ''}`} onClick={onClick}>
+      <span className="kpi-value">{value}</span>
+      <span className="kpi-label">{label}</span>
+    </Tag>
   )
 }
 
@@ -428,92 +483,29 @@ function CreatedModal({ keys, onClose }) {
 }
 
 function EditModal({ license, onClose, onSaved }) {
-  const initialExpiry = toLocalInput(license.expires_at)
-  const [form, setForm] = useState({
-    plan: license.plan,
-    max_accounts: String(license.max_accounts),
-    user_id: String(license.user.id),
-    note: license.note || '',
-    expires_at: initialExpiry,
-    permanent: !license.expires_at,
-  })
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  // Key tao ra the nao giu nguyen the do (goi, so tai khoan, han dung): chi doi khach hang + ghi chu
+  const [form, setForm] = useState({ user_id: String(license.user.id), note: license.note || '' })
   const single = isSingleMachine(license.product)
   const { submit, error, busy } = useSubmit(async () => {
-    await api.patch(`/api/licenses/${license.id}`, {
-      plan: single ? null : form.plan,
-      max_accounts: !single && form.plan === 'lifetime' ? Number(form.max_accounts) : null,
-      user_id: Number(form.user_id),
-      note: form.note,
-      // Chi gui han moi khi admin thuc su doi (o nhap chi co den phut -> gui lai se cat mat giay
-      // va sinh log "Gia han" gia moi lan sua ghi chu)
-      expires_at: !form.permanent && form.expires_at !== initialExpiry ? fromLocalInput(form.expires_at) : null,
-      clear_expiry: form.permanent && !!license.expires_at,
-    })
+    await api.patch(`/api/licenses/${license.id}`, { user_id: Number(form.user_id), note: form.note })
     onSaved()
   })
 
   return (
     <Modal title={`Sửa key ${PRODUCT_LABEL[license.product]} ${license.license_key}`} onClose={onClose}>
       <form onSubmit={submit}>
+        <div className="hint">
+          {!single && <>Gói: <b>{PLAN_LABEL[license.plan]}</b> · {license.max_accounts} TK · </>}
+          Hết hạn: <b>{license.expires_at ? fmtDate(license.expires_at) : 'Vĩnh viễn'}</b>
+          {license.expires_at && <> · <Countdown to={license.expires_at} /></>}
+          <br />{single ? 'Hạn dùng' : 'Gói và hạn dùng'} cố định từ lúc tạo key, không sửa / gia hạn được.
+        </div>
         <label>Khách hàng<UserPicker value={form.user_id} onChange={(v) => setForm({ ...form, user_id: v })} /></label>
-        {!single && (
-          <label>Gói
-            <select value={form.plan} onChange={set('plan')}>
-              {PLANS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-              {/* key goi cu: giu duoc goi dang dung, khong doi sang goi cu khac */}
-              {LEGACY_PLANS.filter(([v]) => v === license.plan).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </label>
-        )}
-        {!single && form.plan === 'lifetime' && (
-          <label>Số tài khoản Zalo tối đa *
-            <input type="number" required min={1} max={1000} value={form.max_accounts} onChange={set('max_accounts')} />
-          </label>
-        )}
-        {!single && form.plan !== license.plan && (
-          <div className="hint">Đổi gói chỉ đổi số tài khoản Zalo. Hạn dùng giữ nguyên — sửa ở ô "Hết hạn" bên dưới nếu cần.</div>
-        )}
-        <label>Hết hạn
-          <input type="datetime-local" value={form.expires_at} disabled={form.permanent} required={!form.permanent}
-            onChange={set('expires_at')} />
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={form.permanent} onChange={(e) => setForm({ ...form, permanent: e.target.checked })} />
-          Vĩnh viễn (không hết hạn)
-        </label>
-        <label>Ghi chú<textarea rows={2} value={form.note} onChange={set('note')} /></label>
+        <label>Ghi chú<textarea rows={2} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></label>
         {error && <div className="error">{error}</div>}
         <div className="row end">
           <button type="button" className="btn ghost" onClick={onClose}>Hủy</button>
           <button className="btn primary" disabled={busy}>Lưu</button>
-        </div>
-      </form>
-    </Modal>
-  )
-}
-
-function RenewModal({ license, onClose, onSaved }) {
-  const [days, setDays] = useState('30')
-  const base = new Date(Math.max(new Date(license.expires_at), new Date()))
-  const { submit, error, busy } = useSubmit(async () => {
-    await api.post(`/api/licenses/${license.id}/renew`, { days: Number(days) })
-    onSaved()
-  })
-  return (
-    <Modal title={`Gia hạn key ${license.license_key}`} onClose={onClose}>
-      <form onSubmit={submit}>
-        <div className="hint">Hạn hiện tại: <b>{fmtDate(license.expires_at)}</b></div>
-        <label>Thêm
-          <select value={days} onChange={(e) => setDays(e.target.value)}>
-            {DURATIONS.filter(([v]) => v).map(([v, l]) => <option key={v} value={v}>{v === '1' ? '1 ngày' : l}</option>)}
-          </select>
-        </label>
-        <div className="hint">Hạn mới: <b>{expiryPreview(days, base)}</b></div>
-        {error && <div className="error">{error}</div>}
-        <div className="row end">
-          <button type="button" className="btn ghost" onClick={onClose}>Hủy</button>
-          <button className="btn primary" disabled={busy}>Gia hạn</button>
         </div>
       </form>
     </Modal>

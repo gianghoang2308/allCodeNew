@@ -173,20 +173,14 @@ class LicenseCreate(BaseModel):
 
 
 class LicenseUpdate(BaseModel):
-    plan: PlanName | None = None
-    max_accounts: int | None = Field(default=None, ge=1, le=1000)   # chi goi Zalo "lifetime"
+    """Key co dinh tu luc tao: chi doi khach hang + ghi chu. Gui goi / so tai khoan / han -> 422."""
+    model_config = ConfigDict(extra="forbid")
     user_id: int | None = None
     note: str | None = None
-    expires_at: datetime | None = None
-    clear_expiry: bool = False  # True -> chuyen thanh vinh vien
 
 
 class ReasonIn(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
-
-
-class RenewIn(BaseModel):
-    days: DurationDays
 
 
 class DeviceOut(BaseModel):

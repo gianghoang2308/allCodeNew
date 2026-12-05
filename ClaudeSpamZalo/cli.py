@@ -41,7 +41,7 @@ def main():
     if account is None:
         ap.error(f"Không có tài khoản '{args.account}'. Có: " + ", ".join(a["name"] for a in accs))
     if accs.index(account) >= info["max_accounts"]:
-        raise SystemExit(f"Gói hiện tại chỉ dùng được {info['max_accounts']} tài khoản đầu tiên")
+        raise SystemExit(f"Key bản quyền chỉ dùng được {info['max_accounts']} tài khoản đầu tiên")
 
     if args.delay < cfg.MIN_DELAY:
         ap.error(f"--delay phải >= {cfg.MIN_DELAY}")

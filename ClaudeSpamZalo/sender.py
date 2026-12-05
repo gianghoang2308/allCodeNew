@@ -65,6 +65,7 @@ class BatchSender:
         self.on_wait_qr = on_wait_qr
         self._history: list[float] = []
         self._stop = threading.Event()
+        self.logged_in = False   # đã qua bước mở Zalo / quét QR, bắt đầu gửi tin
 
     def stop(self) -> None:
         self._stop.set()
@@ -128,6 +129,7 @@ class BatchSender:
     def run(self, indices, delay: int, skip_done: bool = False, limit: int | None = None):
         """Trả về (thành công, thất bại). Raise LoginCancelled nếu bấm Dừng khi đang chờ cửa sổ QR khác."""
         self._stop.clear()
+        self.logged_in = False
         todo = [i for i in indices
                 if not (skip_done and self.store.status(i) == cfg.STATUS_OK)]
         if limit:
@@ -143,6 +145,7 @@ class BatchSender:
             client.open_and_login(self.on_login_needed, self.on_wait_qr, self._stop.is_set)
             if self.on_profile:
                 self.on_profile(client.get_profile())
+            self.logged_in = True
 
             for n, idx in enumerate(todo):
                 if self._stop.is_set():
