@@ -5,7 +5,7 @@ import {
   PRODUCT_LABEL, PRODUCTS,
 } from '../api.js'
 import Modal from '../Modal.jsx'
-import { ask, Menu, notify } from '../ui.jsx'
+import { Icon, Menu, notify, RefreshError, ResultCount, runAction, StatusBlock, TableStatus } from '../ui.jsx'
 import { contactErrors, normalizePhone } from '../validate.js'
 
 function licenseState(l) {
@@ -16,14 +16,14 @@ function licenseState(l) {
   return ['active', 'Đang dùng']
 }
 
-// 1 dong ho chung cho moi o dem nguoc (khong tao 1 setInterval cho moi dong)
+// 1 dong ho chung cho moi o han dung, nhay moi PHUT (khong tao 1 setInterval cho moi dong, khong ve lai ca bang moi giay)
 const tickers = new Set()
 let tickTimer = null
 function useNow() {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     tickers.add(setNow)
-    if (!tickTimer) tickTimer = setInterval(() => { const t = Date.now(); tickers.forEach((f) => f(t)) }, 1000)
+    if (!tickTimer) tickTimer = setInterval(() => { const t = Date.now(); tickers.forEach((f) => f(t)) }, 60000)
     return () => {
       tickers.delete(setNow)
       if (!tickers.size) { clearInterval(tickTimer); tickTimer = null }
@@ -32,33 +32,44 @@ function useNow() {
   return now
 }
 
-const pad = (n) => String(n).padStart(2, '0')
+const DAY = 86400000
+function parts(ms) {
+  return { d: Math.floor(ms / DAY), h: Math.floor(ms / 3600000) % 24, m: Math.floor(ms / 60000) % 60 }
+}
+// Ngan, 1 dong: "còn 12 ngày" / "còn 5 giờ 20 phút" / "còn 8 phút"
+function shortLeft(ms) {
+  if (ms <= 0) return 'đã hết hạn'
+  const { d, h, m } = parts(ms)
+  if (d > 0) return `còn ${d} ngày`
+  if (h > 0) return `còn ${h} giờ ${m} phút`
+  return m > 0 ? `còn ${m} phút` : 'còn dưới 1 phút'
+}
+// Day du (hien khi re chuot): "Còn 29 ngày 23 giờ 59 phút"
+function longLeft(ms) {
+  if (ms <= 0) return 'Đã hết hạn'
+  const { d, h, m } = parts(ms)
+  return `Còn ${d ? `${d} ngày ` : ''}${h} giờ ${m} phút`
+}
+const leftTone = (ms) => (ms <= DAY ? 'text-red' : ms <= 7 * DAY ? 'text-amber' : 'muted')
 
-// "còn 29 ngày 23 giờ 59 phút 08 giây" -> "đã hết hạn"
 function Countdown({ to }) {
-  const now = useNow()
-  const ms = new Date(to) - now
-  if (ms <= 0) return <span className="text-red">đã hết hạn</span>
-  const s = Math.floor(ms / 1000)
-  const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60
-  const tone = ms <= 86400000 ? 'text-red' : ms <= 7 * 86400000 ? 'text-amber' : 'muted'
-  return (
-    <span className={`countdown ${tone}`}>
-      {d > 0 && <span>còn {d} ngày</span>}<span>{d > 0 ? '' : 'còn '}{pad(h)} giờ {pad(m)} phút {pad(s % 60)} giây</span>
-    </span>
-  )
+  const ms = new Date(to) - useNow()
+  return <span className={`countdown ${leftTone(ms)}`} title={longLeft(ms)}>{shortLeft(ms)}</span>
 }
 
+// O "Hết hạn" gon 2 dong: ngay + thoi gian con lai; chi tiet (gio, phut, goi) trong tooltip
 function Expiry({ l }) {
+  const now = useNow()
   if (!l.expires_at) return <span>Vĩnh viễn</span>
+  const ms = new Date(l.expires_at) - now
+  const plan = l.duration_label && l.duration_label !== 'Vĩnh viễn'
+    ? (l.duration_label === 'Tự đặt' ? 'Tự đặt hạn' : `Gói ${l.duration_label}`) : null
+  const title = [`Hết hạn: ${fmtDate(l.expires_at)}`, longLeft(ms), plan].filter(Boolean).join('\n')
   return (
-    <>
-      <div>{fmtDate(l.expires_at)}</div>
-      <div className="small"><Countdown to={l.expires_at} /></div>
-      {l.duration_label && l.duration_label !== 'Vĩnh viễn' && (
-        <div className="small muted">{l.duration_label === 'Tự đặt' ? 'tự đặt hạn' : `gói ${l.duration_label}`}</div>
-      )}
-    </>
+    <div className="expiry" title={title}>
+      <div>{fmtDate(l.expires_at).slice(0, 10)}</div>
+      <div className={`small countdown ${leftTone(ms)}`}>{shortLeft(ms)}</div>
+    </div>
   )
 }
 
@@ -88,12 +99,14 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
     const hit = cache.current[qs(p)] ?? cacheGet('lic:' + qs(p))
     setRows(hit?.rows ?? null)
     setStats(hit?.stats ?? null)
+    setError('')
     setProductState(p)
   }
 
   const load = async () => {
     const key = qs()
     latest.current = key
+    setError('')
     try {
       const [list, st] = await Promise.all([
         api.get(`/api/licenses?${key}`),
@@ -131,17 +144,21 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
 
   useAutoLoad(load, [filters, userFilter, product], filters.search)
 
-  // confirmMsg: hoi truoc (hop xac nhan); okMsg: thong bao goc man hinh khi xong
-  const act = async (fn, confirmMsg, okMsg = 'Đã cập nhật') => {
-    const verb = confirmMsg?.match(/^(Xóa|Thu hồi|Gỡ|Khóa|Mở khóa)/)?.[1]   // nut xac nhan ghi dung viec se lam
-    if (confirmMsg && !(await ask(confirmMsg, { danger: !!verb && verb !== 'Mở khóa', okText: verb || 'Đồng ý' }))) return
-    try {
-      await fn()
-      notify.ok(okMsg)
-      load()
-    } catch (err) {
-      notify.error(err.message)
-    }
+  const run = (fn, opts) => runAction(fn, { ...opts, after: load })
+  const filtered = !!(filters.search || filters.plan || filters.status || userFilter)
+  const clearFilters = () => { setFilters({ search: '', plan: '', status: '' }); if (userFilter) clearUserFilter() }
+  const copyKey = (k) => { copy(k); notify.ok('Đã copy key') }
+
+  // Thanh tool: phim mui ten trai/phai, Home/End chuyen tool (mau tablist chuan)
+  const onTabKey = (e) => {
+    const ids = PRODUCTS.map(([v]) => v)
+    const i = ids.indexOf(product)
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: ids.length - 1 }[e.key]
+    if (next === undefined) return
+    e.preventDefault()
+    const p = ids[(next + ids.length) % ids.length]
+    setProduct(p)
+    e.currentTarget.querySelector(`#tool-tab-${p}`)?.focus()
   }
   const open = (type, license) => setModal({ type, license })
   const done = (msg = 'Đã lưu') => { setModal(null); notify.ok(msg); load() }
@@ -152,9 +169,10 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
         <h1>Quản lý Key bản quyền</h1>
       </div>
 
-      <div className="tool-tabs">
+      <div className="tool-tabs" role="tablist" aria-label="Chọn tool" onKeyDown={onTabKey}>
         {PRODUCTS.map(([v, l]) => (
-          <button key={v} className={`tool-tab tool-${v} ${product === v ? 'active' : ''}`} onClick={() => setProduct(v)}>
+          <button key={v} id={`tool-tab-${v}`} type="button" role="tab" aria-selected={product === v} tabIndex={product === v ? 0 : -1}
+            className={`tool-tab tool-${v} ${product === v ? 'active' : ''}`} onClick={() => setProduct(v)}>
             Tool {l}
             {stats?.by_product && <span className="tool-count">{stats.by_product[v] ?? 0}</span>}
           </button>
@@ -190,7 +208,7 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
         <div className="plan-strip">
           <span className="muted small">Theo gói:</span>
           {PLANS.map(([p]) => (
-            <button key={p} className={`plan-pill badge plan-${p} ${filters.plan === p ? 'on' : ''}`}
+            <button key={p} type="button" aria-pressed={filters.plan === p} className={`plan-pill badge plan-${p} ${filters.plan === p ? 'on' : ''}`}
               onClick={() => setFilters({ ...filters, plan: filters.plan === p ? '' : p })}>
               {PLAN_LABEL[p]} <b>{stats.by_plan[p] ?? 0}</b>
             </button>
@@ -203,17 +221,18 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
 
       <div className="filters">
         {userFilter && (
-          <span className="chip">Khách: <b>{userFilter.full_name}</b> <button className="btn ghost sm" onClick={clearUserFilter}>✕</button></span>
+          <span className="chip">Khách: <b>{userFilter.full_name}</b>
+            <button type="button" className="btn ghost sm icon" aria-label="Bỏ lọc theo khách" title="Bỏ lọc theo khách" onClick={clearUserFilter}>✕</button></span>
         )}
-        <input placeholder="Tìm key, khách hàng, email, SĐT, mã máy, tên máy..." value={filters.search}
+        <input placeholder="Tìm key, khách hàng, email, SĐT, mã máy, tên máy..." aria-label="Tìm key" value={filters.search}
           onChange={(e) => setFilters({ ...filters, search: e.target.value })} />
         {product === 'zalo' && (
-          <select value={filters.plan} onChange={(e) => setFilters({ ...filters, plan: e.target.value })}>
+          <select aria-label="Lọc theo gói" value={filters.plan} onChange={(e) => setFilters({ ...filters, plan: e.target.value })}>
             <option value="">Tất cả gói</option>
             {[...PLANS, ...LEGACY_PLANS].map(([v]) => <option key={v} value={v}>{PLAN_LABEL[v]}</option>)}
           </select>
         )}
-        <select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
+        <select aria-label="Lọc theo trạng thái" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
           <option value="">Tất cả trạng thái</option>
           <option value="active">Còn hiệu lực</option>
           <option value="unused">Chưa kích hoạt</option>
@@ -223,7 +242,8 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
         </select>
       </div>
 
-      {error && <div className="error">{error}</div>}
+      {rows && <RefreshError error={error} onRetry={load} />}
+      <ResultCount rows={rows} />
 
       <div className="card table-wrap">
         <table className="cards-mobile">
@@ -234,8 +254,8 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
             </tr>
           </thead>
           <tbody>
-            {rows === null && <tr><td colSpan={8} className="muted center-text">Đang tải...</td></tr>}
-            {rows?.length === 0 && <tr><td colSpan={8} className="muted center-text">Không có key nào</td></tr>}
+            <TableStatus cols={8} rows={rows} error={error} onRetry={load} filtered={filtered} onClearFilters={clearFilters}
+              empty={`Chưa có key ${PRODUCT_LABEL[product]} nào — bấm “+ Tạo key” để tạo`} />
             {rows?.map((l) => {
               const [cls, label] = licenseState(l)
               const reason = l.status === 'locked' ? l.lock_reason : l.status === 'revoked' ? l.revoke_reason : null
@@ -243,7 +263,8 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
               return (
                 <tr key={l.id} className={l.status === 'revoked' ? 'dim' : ''}>
                   <td className="card-title">
-                    <code className="key" title="Bấm để copy" onClick={() => { copy(l.license_key); notify.ok('Đã copy key') }}>{l.license_key}</code>
+                    <button type="button" className="key" title="Bấm để copy" aria-label={`Copy key ${l.license_key}`}
+                      onClick={() => copyKey(l.license_key)}>{l.license_key}</button>
                     {l.is_test && <span className="badge test">TEST</span>}
                     {l.note && <div className="muted small ellipsis" title={l.note}>{l.note}</div>}
                   </td>
@@ -265,7 +286,7 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
                   <td data-label="Máy">
                     <div className="muted small">
                       {single
-                        ? (l.bound_machine_id ? <span title={`Gắn từ ${fmtDate(l.bound_at)}\nMã máy: ${l.bound_machine_id}`}>🔒 Gắn cố định 1 máy</span> : 'Chưa kích hoạt · 1 máy')
+                        ? (l.bound_machine_id ? <span className="inline-ico" title={`Gắn từ ${fmtDate(l.bound_at)}\nMã máy: ${l.bound_machine_id}`}><Icon name="lock" size={13} /> Gắn cố định 1 máy</span> : 'Chưa kích hoạt · 1 máy')
                         : `${l.devices.length}/${l.max_devices} máy`}
                     </div>
                     {l.devices.map((d) => (
@@ -273,15 +294,20 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
                         title={`Mã máy: ${d.machine_id}\nKích hoạt: ${fmtDate(d.activated_at)}\nHoạt động gần nhất: ${fmtDate(d.last_seen_at)}\nIP: ${d.last_ip || ''}`}>
                         <span>{d.device_name || <code>{d.machine_id.slice(0, 10)}…</code>}</span>
                         {(
-                          <button className="btn xs ghost" title={single ? 'Gỡ gắn máy' : 'Gỡ máy này'}
-                            onClick={() => act(() => api.del(`/api/licenses/${l.id}/devices/${d.id}`), single
-                              ? `Gỡ gắn máy "${d.device_name || d.machine_id}" khỏi key ${PRODUCT_LABEL[l.product]}?\nKey sẽ kích hoạt được trên 1 máy MỚI. Chỉ làm khi khách cài lại Windows / đổi máy có lý do chính đáng.`
-                              : `Gỡ máy "${d.device_name || d.machine_id}" khỏi key? Slot sẽ trống cho máy khác.`)}>✕</button>
+                          <button type="button" className="btn xs ghost" title={single ? 'Gỡ gắn máy' : 'Gỡ máy này'}
+                            aria-label={`${single ? 'Gỡ gắn máy' : 'Gỡ máy'} ${d.device_name || d.machine_id}`}
+                            onClick={() => run(() => api.del(`/api/licenses/${l.id}/devices/${d.id}`), single
+                              ? { confirm: `Gỡ gắn máy "${d.device_name || d.machine_id}" khỏi key ${PRODUCT_LABEL[l.product]}?\nKey sẽ kích hoạt được trên 1 máy mới. Chỉ làm khi khách cài lại Windows / đổi máy có lý do chính đáng.`,
+                                  confirmText: 'Gỡ gắn máy', danger: true, ok: 'Đã gỡ gắn máy' }
+                              : { confirm: `Gỡ máy "${d.device_name || d.machine_id}" khỏi key? Slot sẽ trống cho máy khác.`,
+                                  confirmText: 'Gỡ máy', danger: true, ok: 'Đã gỡ máy' })}>✕</button>
                         )}
                       </div>
                     ))}
                     {single && l.bound_machine_id && !l.devices.length && (
-                      <button className="btn xs ghost" onClick={() => act(() => api.post(`/api/licenses/${l.id}/unbind`), `Gỡ gắn máy khỏi key ${l.license_key}? Key sẽ kích hoạt được trên 1 máy mới.`)}>Gỡ gắn máy</button>
+                      <button type="button" className="btn xs ghost" onClick={() => run(() => api.post(`/api/licenses/${l.id}/unbind`), {
+                        confirm: `Gỡ gắn máy khỏi key ${l.license_key}? Key sẽ kích hoạt được trên 1 máy mới.`,
+                        confirmText: 'Gỡ gắn máy', danger: true, ok: 'Đã gỡ gắn máy' })}>Gỡ gắn máy</button>
                     )}
                   </td>
                   <td className="small" data-label="Tạo bởi">
@@ -295,15 +321,19 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
                         : <button className="btn sm" onClick={() => open('logs', l)}>Lịch sử</button>}
                       <Menu items={[
                         { label: 'Lịch sử', hidden: l.status === 'revoked', onClick: () => open('logs', l) },
-                        { label: 'Copy key', onClick: () => { copy(l.license_key); notify.ok('Đã copy key') } },
+                        { label: 'Copy key', onClick: () => copyKey(l.license_key) },
                         { label: 'Khóa key', tone: 'warn', hidden: l.status !== 'active', onClick: () => open('lock', l) },
                         { label: 'Mở khóa key', tone: 'ok', hidden: l.status !== 'locked',
-                          onClick: () => act(() => api.post(`/api/licenses/${l.id}/unlock`), `Mở khóa key ${l.license_key}?`, 'Đã mở khóa key') },
+                          onClick: () => run(() => api.post(`/api/licenses/${l.id}/unlock`), {
+                            confirm: `Mở khóa key ${l.license_key}? Khách sẽ dùng lại được key.`, confirmText: 'Mở khóa', ok: 'Đã mở khóa key' }) },
                         { label: `Gỡ tất cả ${l.devices.length} máy`, hidden: single || l.devices.length < 2,
-                          onClick: () => act(() => api.post(`/api/licenses/${l.id}/reset-devices`), `Gỡ TẤT CẢ ${l.devices.length} máy khỏi key?`, 'Đã gỡ tất cả máy') },
+                          onClick: () => run(() => api.post(`/api/licenses/${l.id}/reset-devices`), {
+                            confirm: `Gỡ tất cả ${l.devices.length} máy khỏi key ${l.license_key}?`, confirmText: 'Gỡ tất cả', danger: true,
+                            ok: 'Đã gỡ tất cả máy' }) },
                         { label: 'Thu hồi key', tone: 'danger', hidden: l.status === 'revoked', onClick: () => open('revoke', l) },
                         { label: 'Xóa key', tone: 'danger', title: 'Xóa hẳn key (lịch sử vẫn giữ)',
-                          onClick: () => act(() => api.del(`/api/licenses/${l.id}`), `Xóa vĩnh viễn key ${l.license_key}? Không thể hoàn tác.`, 'Đã xóa key') },
+                          onClick: () => run(() => api.del(`/api/licenses/${l.id}`), {
+                            confirm: `Xóa vĩnh viễn key ${l.license_key}? Không thể hoàn tác.`, confirmText: 'Xóa key', danger: true, ok: 'Đã xóa key' }) },
                       ]} />
                     </div>
                   </td>
@@ -329,7 +359,8 @@ export default function Licenses({ me, active = true, userFilter, clearUserFilte
 function Stat({ label, value, tone, active, onClick }) {
   const Tag = onClick ? 'button' : 'div'
   return (
-    <Tag className={`kpi ${tone || ''} ${active ? 'on' : ''}`} onClick={onClick}>
+    <Tag className={`kpi ${tone || ''} ${active ? 'on' : ''}`} onClick={onClick}
+      {...(onClick ? { type: 'button', 'aria-pressed': !!active } : {})}>
       <span className="kpi-value">{value}</span>
       <span className="kpi-label">{label}</span>
     </Tag>
@@ -505,7 +536,7 @@ function EditModal({ license, onClose, onSaved }) {
         {error && <div className="error">{error}</div>}
         <div className="row end">
           <button type="button" className="btn ghost" onClick={onClose}>Hủy</button>
-          <button className="btn primary" disabled={busy}>Lưu</button>
+          <button className="btn primary" disabled={busy}>{busy ? 'Đang lưu...' : 'Lưu'}</button>
         </div>
       </form>
     </Modal>
@@ -524,7 +555,7 @@ function ReasonModal({ kind, license, onClose, onSaved }) {
       <form onSubmit={submit}>
         <div className={revoke ? 'error' : 'hint'}>
           {revoke
-            ? '⚠️ Thu hồi là VĨNH VIỄN: key bị vô hiệu, tất cả máy bị gỡ và không thể mở lại.'
+            ? <><b>Thu hồi là vĩnh viễn:</b> key bị vô hiệu, tất cả máy bị gỡ và không thể mở lại.</>
             : 'Khóa tạm thời: khách không dùng được key cho tới khi bạn bấm Mở khóa. Máy đã kích hoạt được giữ nguyên.'}
         </div>
         <label>Lý do (khách sẽ thấy khi bị khóa)
@@ -533,14 +564,15 @@ function ReasonModal({ kind, license, onClose, onSaved }) {
         {error && <div className="error">{error}</div>}
         <div className="row end">
           <button type="button" className="btn ghost" onClick={onClose}>Hủy</button>
-          <button className={revoke ? 'btn danger-solid' : 'btn primary'} disabled={busy}>{revoke ? 'Thu hồi vĩnh viễn' : 'Khóa key'}</button>
+          <button className={revoke ? 'btn danger-solid' : 'btn primary'} disabled={busy}>
+            {busy ? (revoke ? 'Đang thu hồi...' : 'Đang khóa...') : (revoke ? 'Thu hồi vĩnh viễn' : 'Khóa key')}</button>
         </div>
       </form>
     </Modal>
   )
 }
 
-export function LogTable({ logs, showKey }) {
+export function LogTable({ logs, showKey, empty = 'Chưa có lịch sử' }) {
   return (
     <div className="table-wrap">
       <table>
@@ -548,7 +580,7 @@ export function LogTable({ logs, showKey }) {
           <tr><th>Thời gian</th><th>Sự kiện</th>{showKey && <th>Key</th>}<th>Máy</th><th>IP</th><th>Chi tiết</th></tr>
         </thead>
         <tbody>
-          {logs.length === 0 && <tr><td colSpan={showKey ? 6 : 5} className="muted center-text">Chưa có lịch sử</td></tr>}
+          {logs.length === 0 && <tr className="status-row"><td colSpan={showKey ? 6 : 5} className="muted center-text">{empty}</td></tr>}
           {logs.map((g) => (
             <tr key={g.id}>
               <td className="nowrap small">{fmtDate(g.created_at)}</td>
@@ -568,11 +600,15 @@ export function LogTable({ logs, showKey }) {
 function LogsModal({ license, onClose }) {
   const [logs, setLogs] = useState(null)
   const [error, setError] = useState('')
-  useEffect(() => { api.get(`/api/licenses/${license.id}/logs`).then(setLogs).catch((e) => setError(e.message)) }, [])
+  const load = () => {
+    setError('')
+    api.get(`/api/licenses/${license.id}/logs`).then(setLogs).catch((e) => setError(e.message))
+  }
+  useEffect(load, [])
   return (
     <Modal wide title={`Lịch sử key ${license.license_key}`} onClose={onClose}>
-      {error && <div className="error">{error}</div>}
-      {logs ? <LogTable logs={logs} /> : <div className="muted">Đang tải...</div>}
+      {logs ? <LogTable logs={logs} />
+        : error ? <StatusBlock error={error} onRetry={load} /> : <div className="muted">Đang tải...</div>}
     </Modal>
   )
 }

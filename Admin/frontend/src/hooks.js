@@ -14,12 +14,13 @@ export const cacheClear = () => {
 }
 
 // Tab duoc giu tren man hinh (an di khi chuyen tab) -> quay lai thi hien ngay du lieu cu,
-// dong thoi tai lai ngam de cap nhat (lan mount dau da co useAutoLoad tai rieng nen bo qua).
+// dong thoi tai lai ngam de cap nhat. Chi tai khi chuyen tu an -> hien (lan mount dau da co useAutoLoad tai rieng;
+// StrictMode chay effect 2 lan cung khong tai thua).
 export function useRefreshOnShow(active, load) {
-  const first = useRef(true)
+  const prev = useRef(active)
   useEffect(() => {
-    if (first.current) { first.current = false; return }
-    if (active) load()
+    if (active && !prev.current) load()
+    prev.current = active
   }, [active])
 }
 

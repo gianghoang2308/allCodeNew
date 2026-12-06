@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api, fmtDate } from '../api.js'
 import Modal from '../Modal.jsx'
-import { ask, Menu, notify } from '../ui.jsx'
+import { Menu, notify, RefreshError, ResultCount, runAction, TableStatus } from '../ui.jsx'
 import { contactErrors, normalizePhone } from '../validate.js'
 import { cacheGet, cacheSet, useAutoLoad, useRefreshOnShow } from '../hooks.js'
 
@@ -12,6 +12,7 @@ export default function Customers({ active = true, onShowKeys }) {
   const [editing, setEditing] = useState(null) // {} = tao moi
 
   const load = async () => {
+    setError('')
     try {
       const qs = new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString()
       const data = await api.get(`/api/users?${qs}`)
@@ -26,18 +27,9 @@ export default function Customers({ active = true, onShowKeys }) {
   useAutoLoad(load, [filters], filters.search)
   useRefreshOnShow(active, load)
 
-  // confirmMsg: hoi truoc (hop xac nhan); okMsg: thong bao goc man hinh khi xong
-  const act = async (fn, confirmMsg, okMsg = 'Đã cập nhật') => {
-    const verb = confirmMsg?.match(/^(Xóa|Thu hồi|Gỡ|Khóa|Mở khóa)/)?.[1]   // nut xac nhan ghi dung viec se lam
-    if (confirmMsg && !(await ask(confirmMsg, { danger: !!verb && verb !== 'Mở khóa', okText: verb || 'Đồng ý' }))) return
-    try {
-      await fn()
-      notify.ok(okMsg)
-      load()
-    } catch (err) {
-      notify.error(err.message)
-    }
-  }
+  const run = (fn, opts) => runAction(fn, { ...opts, after: load })
+  const filtered = !!(filters.search || filters.status)
+  const clearFilters = () => setFilters({ search: '', status: '' })
 
   return (
     <>
@@ -47,16 +39,17 @@ export default function Customers({ active = true, onShowKeys }) {
       </div>
 
       <div className="filters">
-        <input placeholder="Tìm tên, email, số điện thoại..." value={filters.search}
+        <input placeholder="Tìm theo tên hoặc số điện thoại/email" aria-label="Tìm khách hàng" value={filters.search}
           onChange={(e) => setFilters({ ...filters, search: e.target.value })} />
-        <select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
+        <select aria-label="Lọc theo trạng thái" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
           <option value="">Tất cả</option>
           <option value="active">Đang hoạt động</option>
           <option value="blocked">Đang bị khóa</option>
         </select>
       </div>
 
-      {error && <div className="error">{error}</div>}
+      {rows && <RefreshError error={error} onRetry={load} />}
+      <ResultCount rows={rows} />
 
       <div className="card table-wrap">
         <table className="cards-mobile">
@@ -64,8 +57,8 @@ export default function Customers({ active = true, onShowKeys }) {
             <tr><th>Khách hàng</th><th>Liên hệ</th><th>Trạng thái</th><th>Key</th><th>Ngày tạo</th><th></th></tr>
           </thead>
           <tbody>
-            {rows === null && <tr><td colSpan={6} className="muted center-text">Đang tải...</td></tr>}
-            {rows?.length === 0 && <tr><td colSpan={6} className="muted center-text">Chưa có khách hàng</td></tr>}
+            <TableStatus cols={6} rows={rows} error={error} onRetry={load} filtered={filtered} onClearFilters={clearFilters}
+              empty="Chưa có khách hàng" />
             {rows?.map((u) => (
               <tr key={u.id}>
                 <td className="card-title">
@@ -92,13 +85,18 @@ export default function Customers({ active = true, onShowKeys }) {
                     <button className="btn sm" onClick={() => setEditing(u)}>Sửa</button>
                     <Menu items={[
                       { label: 'Khóa khách hàng', tone: 'warn', hidden: u.status !== 'active',
-                        onClick: () => act(() => api.patch(`/api/users/${u.id}`, { status: 'blocked' }),
-                          `Khóa khách hàng ${u.full_name}? Tất cả key của khách sẽ không dùng được cho tới khi mở khóa.`, 'Đã khóa khách hàng') },
+                        onClick: () => run(() => api.patch(`/api/users/${u.id}`, { status: 'blocked' }), {
+                          confirm: `Khóa khách hàng ${u.full_name}? Tất cả key của khách sẽ không dùng được cho tới khi mở khóa.`,
+                          confirmText: 'Khóa khách hàng', danger: true, ok: 'Đã khóa khách hàng' }) },
                       { label: 'Mở khóa', tone: 'ok', hidden: u.status === 'active',
-                        onClick: () => act(() => api.patch(`/api/users/${u.id}`, { status: 'active' }), null, 'Đã mở khóa khách hàng') },
+                        onClick: () => run(() => api.patch(`/api/users/${u.id}`, { status: 'active' }), {
+                          confirm: `Mở khóa khách hàng ${u.full_name}? Các key của khách sẽ dùng lại được.`,
+                          confirmText: 'Mở khóa', ok: 'Đã mở khóa khách hàng' }) },
                       { label: 'Xóa khách hàng', tone: 'danger', disabled: u.license_count > 0,
                         title: u.license_count > 0 ? 'Khách còn key — xóa hoặc chuyển key trước' : '',
-                        onClick: () => act(() => api.del(`/api/users/${u.id}`), `Xóa khách hàng ${u.full_name}?`, 'Đã xóa khách hàng') },
+                        onClick: () => run(() => api.del(`/api/users/${u.id}`), {
+                          confirm: `Xóa khách hàng ${u.full_name}? Không thể hoàn tác.`, confirmText: 'Xóa khách hàng', danger: true,
+                          ok: 'Đã xóa khách hàng' }) },
                     ]} />
                   </div>
                 </td>
@@ -158,10 +156,10 @@ function UserModal({ user, onClose, onSaved }) {
             {touched.email && errs.email && <span className="field-error">{errs.email}</span>}</label>
         </div>
         <label>Ghi chú<textarea rows={2} value={form.note} onChange={set('note')} /></label>
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <div className="row end">
           <button type="button" className="btn ghost" onClick={onClose}>Hủy</button>
-          <button className="btn primary" disabled={busy}>Lưu</button>
+          <button className="btn primary" disabled={busy}>{busy ? 'Đang lưu...' : 'Lưu'}</button>
         </div>
       </form>
     </Modal>

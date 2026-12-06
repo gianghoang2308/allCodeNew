@@ -1,16 +1,26 @@
-import { useEffect } from 'react'
+import { useEffect, useId, useRef } from 'react'
+import { useFocusTrap } from './ui.jsx'
 
 export default function Modal({ title, children, onClose, wide }) {
-  // Esc = dong hop
+  const box = useRef(null)
+  const titleId = useId()
+  // Giu focus trong hop: focus vao o nhap dau tien khi mo, tra focus ve nut da bam khi dong
+  useFocusTrap(box)
+  // Esc = dong hop (hop xac nhan dang mo phia tren se chan Esc truoc)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && onClose()
+    const onKey = (e) => e.key === 'Escape' && closeRef.current()
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [])
   return (
     <div className="modal-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={wide ? 'card modal wide' : 'card modal'} role="dialog" aria-modal="true" aria-label={title}>
-        <div className="header"><h2>{title}</h2><button className="btn ghost sm icon" aria-label="Đóng" onClick={onClose}>✕</button></div>
+      <div ref={box} tabIndex={-1} className={wide ? 'card modal wide' : 'card modal'} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+        <div className="header">
+          <h2 id={titleId}>{title}</h2>
+          <button type="button" className="btn ghost sm icon" aria-label="Đóng" title="Đóng" onClick={onClose}>✕</button>
+        </div>
         {children}
       </div>
     </div>

@@ -9,7 +9,7 @@ import Admins from './pages/Admins.jsx'
 import ChangePassword from './pages/ChangePassword.jsx'
 import ForgotPassword from './pages/ForgotPassword.jsx'
 import ResetPassword from './pages/ResetPassword.jsx'
-import { UiHost, useTheme } from './ui.jsx'
+import { Icon, UiHost, useTheme } from './ui.jsx'
 
 // Link trong email: <FRONTEND_URL>/#reset-password=<token>. Doc 1 lan roi xoa khoi thanh dia chi/lich su.
 function takeResetToken() {
@@ -37,6 +37,14 @@ export default function App() {
   const [notice, setNotice] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)   // menu trai tren dien thoai
   const [theme, toggleTheme] = useTheme()
+
+  // Dien thoai: Esc dong menu trai
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKey = (e) => e.key === 'Escape' && setMenuOpen(false)
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [menuOpen])
 
   const logout = () => {
     cacheClear()   // khong de du lieu khach hang cua phien nay lai cho nguoi dang nhap sau
@@ -95,25 +103,30 @@ export default function App() {
   return (
     <div className="layout">
       <UiHost />
-      {/* Dien thoai: thanh tren cung + nut ☰ mo menu */}
+      {/* Dien thoai: thanh tren cung + nut mo menu */}
       <header className="topbar">
-        <button className="btn ghost icon" aria-label="Mở menu" onClick={() => setMenuOpen(true)}>☰</button>
+        <button type="button" className="btn ghost icon" aria-label="Mở menu" aria-expanded={menuOpen} aria-controls="sidebar"
+          onClick={() => setMenuOpen(true)}><Icon name="menu" /></button>
         <b>{current}</b>
-        <button className="btn ghost icon" aria-label="Đổi giao diện sáng / tối" onClick={toggleTheme}>{theme === 'dark' ? '☀' : '☾'}</button>
+        <button type="button" className="btn ghost icon" aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
+          onClick={toggleTheme}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
       </header>
       {menuOpen && <div className="scrim" onClick={() => setMenuOpen(false)} />}
-      <aside className={menuOpen ? 'sidebar open' : 'sidebar'}>
-        <div className="brand">🔑 License Admin</div>
-        <nav>
+      {/* Tren dien thoai, menu dong = an khoi ban phim / trinh doc man hinh (visibility: hidden trong CSS) */}
+      <aside id="sidebar" className={menuOpen ? 'sidebar open' : 'sidebar'}>
+        <div className="brand"><Icon name="key" size={20} /> License Admin</div>
+        <nav aria-label="Điều hướng chính">
           {tabs.map(([id, label]) => (
-            <button key={id} className={tab === id ? 'nav active' : 'nav'} onClick={() => { setTab(id); setMenuOpen(false) }}>{label}</button>
+            <button key={id} type="button" className={tab === id ? 'nav active' : 'nav'} aria-current={tab === id ? 'page' : undefined}
+              onClick={() => { setTab(id); setMenuOpen(false) }}>{label}</button>
           ))}
         </nav>
         <div className="me">
           <div><b>{me.username}</b></div>
           <div className="muted small">{me.is_superadmin ? 'Super Admin' : 'Admin'}</div>
-          <button className="btn ghost full theme-btn" onClick={toggleTheme}>{theme === 'dark' ? '☀ Giao diện sáng' : '☾ Giao diện tối'}</button>
-          <button className="btn ghost full" onClick={logout}>Đăng xuất</button>
+          <button type="button" className="btn ghost full theme-btn" onClick={toggleTheme}>
+            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} /> {theme === 'dark' ? 'Giao diện sáng' : 'Giao diện tối'}</button>
+          <button type="button" className="btn ghost full" onClick={logout}>Đăng xuất</button>
         </div>
       </aside>
       <main className="content">

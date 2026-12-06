@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api.js'
 import PasswordInput from '../PasswordInput.jsx'
 import PasswordRules, { passwordValid } from '../PasswordRules.jsx'
+import AuthLayout from '../AuthLayout.jsx'
 
 export default function ResetPassword({ token, onDone, onRequestNew }) {
   const [state, setState] = useState('checking') // checking | invalid | form
@@ -36,34 +37,31 @@ export default function ResetPassword({ token, onDone, onRequestNew }) {
   }
 
   return (
-    <div className="center">
-      <div className="card login">
-        <h2>Đặt lại mật khẩu</h2>
-        {state === 'checking' && <p className="muted">Đang kiểm tra liên kết...</p>}
-        {state === 'invalid' && (
-          <>
-            <div className="error">{invalidMsg}</div>
-            <button className="btn primary full" onClick={onRequestNew}>Yêu cầu liên kết mới</button>
-            <button className="btn ghost full mt8" onClick={() => onDone('')}>← Quay lại đăng nhập</button>
-          </>
-        )}
-        {state === 'form' && (
-          <form onSubmit={submit}>
-            <label>Mật khẩu mới
-              <PasswordInput value={form.new_password} required autoFocus
-                onChange={(e) => setForm({ ...form, new_password: e.target.value })} />
-            </label>
-            <PasswordRules password={form.new_password} />
-            <label>Xác nhận mật khẩu mới
-              <PasswordInput value={form.confirm_password} required
-                onChange={(e) => setForm({ ...form, confirm_password: e.target.value })} />
-            </label>
-            {mismatch && <div className="field-error">Mật khẩu xác nhận không khớp</div>}
-            {error && <div className="error">{error}</div>}
-            <button className="btn primary full" disabled={busy}>{busy ? 'Đang lưu...' : 'Đặt mật khẩu mới'}</button>
-          </form>
-        )}
-      </div>
-    </div>
+    <AuthLayout title="Đặt lại mật khẩu">
+      {state === 'checking' && <p className="muted">Đang kiểm tra liên kết...</p>}
+      {state === 'invalid' && (
+        <>
+          <div className="error">{invalidMsg}</div>
+          <button className="btn primary full" onClick={onRequestNew}>Yêu cầu liên kết mới</button>
+          <button className="btn ghost full mt8" onClick={() => onDone('')}>← Quay lại đăng nhập</button>
+        </>
+      )}
+      {state === 'form' && (
+        <form onSubmit={submit}>
+          <label>Mật khẩu mới
+            <PasswordInput value={form.new_password} required autoFocus
+              onChange={(e) => setForm({ ...form, new_password: e.target.value })} />
+          </label>
+          <PasswordRules password={form.new_password} />
+          <label>Xác nhận mật khẩu mới
+            <PasswordInput value={form.confirm_password} required
+              onChange={(e) => setForm({ ...form, confirm_password: e.target.value })} />
+          </label>
+          {mismatch && <div className="field-error">Mật khẩu xác nhận không khớp</div>}
+          {error && <div className="error">{error}</div>}
+          <button className="btn primary full" disabled={busy}>{busy ? 'Đang lưu...' : 'Đặt mật khẩu mới'}</button>
+        </form>
+      )}
+    </AuthLayout>
   )
 }

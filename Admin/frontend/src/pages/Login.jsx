@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api.js'
 import PasswordInput from '../PasswordInput.jsx'
+import AuthLayout from '../AuthLayout.jsx'
 
 export default function Login({ onLogin, onForgot, notice }) {
   const [username, setUsername] = useState('')
@@ -23,10 +24,8 @@ export default function Login({ onLogin, onForgot, notice }) {
   }
 
   return (
-    <div className="center">
-      <form className="card login" onSubmit={submit}>
-        <h2>🔑 License Admin</h2>
-        <p className="muted">Đăng nhập để quản lý key bản quyền</p>
+    <AuthLayout title="Chào mừng trở lại" subtitle="Đăng nhập để quản lý key bản quyền">
+      <form onSubmit={submit}>
         {notice && <div className="success">{notice}</div>}
         <label>Tên đăng nhập
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus required autoComplete="username" />
@@ -37,9 +36,9 @@ export default function Login({ onLogin, onForgot, notice }) {
           </span>
           <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} required />
         </label>
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <button className="btn primary full" disabled={busy}>{busy ? 'Đang đăng nhập...' : 'Đăng nhập'}</button>
       </form>
-    </div>
+    </AuthLayout>
   )
 }
